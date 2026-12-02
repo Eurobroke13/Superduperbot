@@ -1,0 +1,267 @@
+# FuneralScout — Presse-Pitches (Stand 02.12.2026)
+
+Datenbasis: 35 Städte, Friedhofsgebührensatzungen im Original geparst
+(20 größte Städte Deutschlands + 15 NRW-Kommunen).
+
+**Methode, in einem Satz:** Nutzungsgebühr × 20 ÷ Nutzungsjahre + einmalige
+Bestattungsgebühr. Damit sind Städte mit 10-jähriger Ruhezeit (München,
+Nürnberg) mit solchen mit 20 oder 25 Jahren vergleichbar. Jede Zahl ist mit
+Satzung, Paragraf und Stand-Datum hinterlegt.
+
+**Die Kernzahlen**
+
+| | Erdreihengrab (20 J. normiert) | Urnengrab |
+|---|---|---|
+| Leverkusen (teuerste von 35) | 3.561 € | 2.089 € |
+| München (teuerste der Top 20) | 3.345 € | 1.768 € |
+| Nürnberg | 2.950 € | 1.344 € |
+| Frankfurt | 2.841 € | 1.525 € |
+| Herne | 2.729 € | 1.409 € |
+| … | | |
+| Leipzig | 1.281 € | 772 € |
+| Münster | 1.187 € | 742 € |
+| Gütersloh (günstigste von 35) | 989 € | 312 € |
+| Berlin (günstigste der Top 20) | 780 € | 639 € |
+
+Spreizung: **Faktor 4,6** über alle 35 Städte. **Faktor 3,6 allein innerhalb
+Nordrhein-Westfalens.**
+
+---
+
+## Pitch 1 — München (SZ München, Merkur, AZ, tz, BR24)
+
+**Betreff: München hat die höchsten Friedhofsgebühren der 20 größten Städte — 3.345 € gegen 780 € in Berlin**
+
+Sehr geehrte Frau / Herr [Name],
+
+wir haben für 35 deutsche Städte die Friedhofsgebührensatzungen im Original
+ausgewertet — nicht Pressemitteilungen, sondern die beschlossenen
+Gebührentabellen mit Paragrafenstand.
+
+Ergebnis für München: Ein Erdreihengrab kostet, auf 20 Jahre Nutzungsrecht
+normiert, **3.345 €**. In Berlin sind es **780 €**, in Leipzig 1.281 €, in
+Münster 1.187 €. München ist damit die teuerste der 20 größten Städte
+Deutschlands — beim Urnengrab mit 1.768 € ebenfalls an der Spitze.
+
+Zur Einordnung, weil es methodisch wichtig ist: In München beträgt die
+Ruhezeit meist zehn Jahre, die Satzung weist 2.505 € aus. Wer das Grab —
+wie in den meisten anderen Städten üblich — zwanzig Jahre behalten will,
+zahlt rund 3.345 €. Genau deshalb rechnen wir auf eine gemeinsame Basis um;
+die Rohwerte stehen in der Tabelle daneben.
+
+Wir stellen den vollständigen Datensatz samt Quellenlinks gern vorab und
+exklusiv zur Verfügung, inklusive der Einzelpositionen (Nutzungs-,
+Bestattungs- und Unterhaltungsgebühr) für München.
+
+Für Rückfragen zur Methodik stehe ich jederzeit zur Verfügung.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+https://funeralscout.eu/de/friedhofsgebuehren/
+
+---
+
+## Pitch 2 — Leverkusen (Leverkusener Anzeiger, Kölner Stadt-Anzeiger, RP Leverkusen)
+
+*Der stärkste Aufhänger im ganzen Datensatz. Hyperlokal, überprüfbar,
+und die Stadt widerspricht sich in ihren eigenen Unterlagen.*
+
+**Betreff: Leverkusen ist teurer als München — und die Stadt widerspricht sich in der eigenen Satzung**
+
+Sehr geehrte Frau / Herr [Name],
+
+wir haben die Friedhofsgebührensatzungen von 35 deutschen Städten im
+Original ausgewertet. Leverkusen ist die teuerste davon — teurer als
+München, Frankfurt und Hamburg.
+
+Ein Erdreihengrab kostet in Leverkusen, auf 20 Jahre normiert, **3.561 €**.
+In München sind es 3.345 €, in Köln 2.331 €, in Düsseldorf 2.591 €. Im
+benachbarten Bergisch Gladbach: 1.875 € — also gut die Hälfte.
+
+Zusätzlich ein Fund, der eine eigene Nachfrage wert sein dürfte: Die
+Synopse der Stadt (Anlage 9) nennt für die jährliche Nutzungsgebühr
+**127,74 €**, die beschlossene Gebührentabelle **121,74 €**. Das
+Rechenbeispiel in Anlage 8 (2.434,80 € für 20 Jahre) bestätigt die
+121,74 €. Die Stadt führt also zwei unterschiedliche Zahlen in einem
+Dokument.
+
+Wir stellen Ihnen die Auswertung, die Fundstellen und den Vergleich mit den
+Nachbarstädten gern zur Verfügung.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+
+---
+
+## Pitch 3 — NRW / Rechercheredaktionen (WDR, Rheinische Post, WAZ, Correctiv Lokal)
+
+*Das ist der Pitch mit dem größten journalistischen Eigenwert: nicht
+„Gebühren sind hoch", sondern „die veröffentlichten Vergleiche stimmen nicht".*
+
+**Betreff: Friedhofsgebühren in NRW: Faktor 3,6 zwischen Nachbarstädten — und Fehler in den gängigen Vergleichstabellen**
+
+Sehr geehrte Frau / Herr [Name],
+
+wir haben die Friedhofsgebührensatzungen von 35 deutschen Städten geparst,
+davon 24 in Nordrhein-Westfalen, und sind dabei auf drei Dinge gestoßen:
+
+**1. Die Spreizung verläuft nicht entlang der Wirtschaftskraft.** Leverkusen
+3.561 €, Herne 2.729 €, Wuppertal 2.626 €, Gelsenkirchen 2.535 € — aber
+Oberhausen 1.667 €, Hamm 1.352 €, Gütersloh 989 €. Innerhalb des
+Ruhrgebiets liegt zwischen Herne und Oberhausen Faktor 1,6. Benachbarte
+Städte mit vergleichbarer Struktur verlangen das Doppelte voneinander.
+
+**2. In veröffentlichten Vergleichen stecken belegbare Fehler.** Wir haben
+unsere Werte gegen die Übersicht des Bundes der Steuerzahler NRW 2026
+gespiegelt. Bei Solingen und Oberhausen weichen die Zahlen nachweislich von
+den beschlossenen Satzungen ab. (Die Basket-Definition unterscheidet sich,
+das erklärt aber nicht beide Fälle.)
+
+**3. Eine Falle, in die jeder Vergleich läuft, der die Satzung nicht liest.**
+In Gelsenkirchen steht in der Gebührentabelle ein deutlich günstigeres
+Erdreihengrab mit 925 € (1,70 × 0,90 m). Nach § 15 Abs. 2 der Satzung ist
+das ein **Kindergrab**. Wer die Zeile ungeprüft übernimmt, weist die Stadt
+rund 900 € zu billig aus.
+
+Der vollständige Datensatz mit Satzungslinks, Paragrafen und Stand-Daten
+steht zur Verfügung — gern auch als Tabelle für eine eigene Nachrechnung.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+
+---
+
+## Pitch 4 — Berlin (Tagesspiegel, Berliner Zeitung, B.Z., rbb24)
+
+*Zeitlich gebunden: die Erhöhung gilt ab 01.01.2027. Spätestens Mitte
+Dezember rausschicken, sonst ist der Aufhänger weg.*
+
+**Betreff: Berliner Friedhofsgebühren steigen zum 1. Januar um 28 Prozent**
+
+Sehr geehrte Frau / Herr [Name],
+
+Berlin hat heute die günstigsten Friedhofsgebühren der 20 größten Städte
+Deutschlands: Ein Erdreihengrab kostet, auf 20 Jahre normiert, **780 €** —
+gegenüber 3.345 € in München und 2.841 € in Frankfurt.
+
+Zum **1. Januar 2027** steigt dieser Betrag laut Gebührenordnung der
+landeseigenen Friedhöfe auf **1.001 €**, beim Urnengrab von 639 € auf
+824 €. Das sind **+28 beziehungsweise +29 Prozent** in einem Schritt.
+
+Berlin bleibt damit im Bundesvergleich günstig — aber es ist die mit
+Abstand deutlichste Einzelerhöhung, die wir in unserem Datensatz aus 35
+Städten gefunden haben, und sie trifft Familien ohne Übergangsregelung.
+
+Wir haben die Satzungen aller 35 Städte im Original ausgewertet und stellen
+den Vergleich gern zur Verfügung.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+
+---
+
+## Pitch 5 — Verbraucher / überregional (Finanztip, Stiftung Warentest, t-online, Capital, Welt)
+
+**Betreff: Dieselbe Bestattung kostet je nach Wohnort 989 € oder 3.561 € — Datensatz zu 35 Städten**
+
+Sehr geehrte Frau / Herr [Name],
+
+die Friedhofsgebühr ist der einzige Posten einer Bestattung, den eine
+Familie nicht verhandeln, nicht vergleichen und nicht vermeiden kann. Sie
+richtet sich allein nach dem Wohnort — und unterscheidet sich dort um den
+Faktor 4,6.
+
+Für ein Erdreihengrab, auf 20 Jahre Nutzungsrecht normiert:
+
+- Gütersloh 989 € · Berlin 780 € · Münster 1.187 € · Leipzig 1.281 €
+- München 3.345 € · Leverkusen 3.561 € · Nürnberg 2.950 €
+
+Beim Urnengrab reicht die Spanne von 312 € (Gütersloh) bis 2.089 €
+(Leverkusen).
+
+Wir haben dafür keine Umfrage gemacht, sondern 35 Friedhofsgebührensatzungen
+im Original ausgewertet, jede Position einzeln (Nutzungs-, Bestattungs-,
+Unterhaltungsgebühr, Ersteingrünung) und auf eine gemeinsame Laufzeit
+umgerechnet. Jeder Wert ist mit Satzung, Paragraf und Stand-Datum belegt.
+
+Beim Gegenprüfen gegen die verbreitete Übersicht des Bundes der
+Steuerzahler NRW sind uns zwei belegbare Abweichungen aufgefallen — ein
+Hinweis darauf, wie schlecht dieser Markt dokumentiert ist.
+
+Den vollständigen Datensatz stellen wir gern zur Verfügung, auch exklusiv.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+
+---
+
+## Vorlage — beliebige Einzelstadt (Lokalredaktion)
+
+**Betreff: Friedhofsgebühren in [STADT]: [BETRAG] € — [Platz X] von 35 untersuchten Städten**
+
+Sehr geehrte Frau / Herr [Name],
+
+wir haben die Friedhofsgebührensatzungen von 35 deutschen Städten im
+Original ausgewertet. Für [STADT] ergibt sich für ein Erdreihengrab, auf
+20 Jahre Nutzungsrecht normiert, ein Betrag von **[BETRAG] €**.
+
+Zum Vergleich: [NACHBARSTADT 1] [BETRAG] €, [NACHBARSTADT 2] [BETRAG] €,
+Bundesdurchschnitt unserer Stichprobe rund 2.000 €. Günstigste Stadt im
+Datensatz ist Gütersloh mit 989 €, teuerste Leverkusen mit 3.561 €.
+
+Grundlage ist die Satzung in der Fassung vom [DATUM], jede Position einzeln
+ausgewiesen und verlinkt. Gern stellen wir Ihnen die Aufschlüsselung für
+[STADT] und den Vergleich mit den Nachbarstädten zur Verfügung.
+
+Mit freundlichen Grüßen
+Nikos Christodoulias
+FuneralScout · info@funeralscout.eu · +49 1522 4071886
+
+---
+
+## Verteiler und Reihenfolge
+
+**Zuerst (höchste Trefferwahrscheinlichkeit, kleinste Redaktionen):**
+
+| Stadt | Medium | Ressort |
+|---|---|---|
+| Leverkusen | Leverkusener Anzeiger, RP Leverkusen | Lokales |
+| Herne | WAZ Herne | Lokales |
+| Wuppertal | Westdeutsche Zeitung, WDR Wuppertal | Lokales |
+| Gelsenkirchen | WAZ Gelsenkirchen | Lokales |
+| Gütersloh | Neue Westfälische (als „günstigste Stadt") | Lokales |
+
+**Dann:**
+
+- München: SZ München, Münchner Merkur, Abendzeitung, tz, BR24
+- Berlin: Tagesspiegel (Checkpoint), Berliner Zeitung, B.Z., rbb24
+- NRW gesamt: WDR (Markt / Servicezeit), Rheinische Post, WAZ-Rechercheteam
+- Überregional: Finanztip, Stiftung Warentest (Finanztest), t-online, Capital
+
+## Was in jeder Mail stehen muss
+
+1. **Eine Zahl in der Betreffzeile.** Ohne Zahl wird nicht geöffnet.
+2. **Die Methode in einem Satz** — und die Normierung offenlegen, bevor
+   jemand sie findet. Wer die 10-Jahres-Ruhezeit Münchens verschweigt,
+   verliert die Geschichte und die Glaubwürdigkeit.
+3. **Das Angebot des Rohdatensatzes.** Das ist der eigentliche Wert für
+   eine Redaktion — sie kann selbst nachrechnen.
+4. **Keine Produktwerbung.** Kein Wort über Bestatter-Vermittlung. Der Link
+   zur Gebührenseite reicht; den Rest findet die Redaktion selbst.
+
+## Was ich vorher noch prüfen würde
+
+- Die **BdSt-Abweichungen** (Solingen, Oberhausen) vor dem Versand des
+  NRW-Pitches noch einmal gegen die aktuelle BdSt-Fassung spiegeln. Wenn
+  eine Redaktion dort nachhakt und die Zahl inzwischen korrigiert wurde,
+  kippt der Absatz.
+- Die **Berliner Erhöhung** zum 01.01.2027 an der Quelle verifizieren
+  (Gebührenordnung der landeseigenen Friedhöfe), weil der ganze Pitch 4
+  daran hängt.
+- Für jede angeschriebene Lokalredaktion die **Nachbarstadt-Vergleichszahl**
+  einsetzen. Das ist der Satz, der zitiert wird.
