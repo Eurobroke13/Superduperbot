@@ -21,9 +21,23 @@ Stand: 03.12.2026 — **Schritte 1–3 erledigt. Offen: Schritt 4 (D1/D2) und Sc
 | Logo unter neuem Dateinamen, Schema-Logo umgehängt | ✅ |
 | Medien-Titel und Alt-Texte (6 Dateien) | ✅ |
 | Absendername der E-Mails: „FuneralScout" → „BestattungsScout" | ✅ |
-| **Cloudflare Redirect-Regel funeralscout.eu → bestattungsscout.de (D1)** | ⬜ offen |
-| **Cloudways Primary Domain umstellen (D2)** | ⬜ offen |
-| **Search Console / Bing Webmaster Adressänderung (D3)** | ⬜ offen |
+| Cloudflare Redirect-Regel funeralscout.eu → bestattungsscout.de (D1) | ✅ |
+| Cloudways Primary Domain (D2) | ✅ |
+| IndexNow: alte und neue URLs gepusht | ✅ |
+| **Search Console / Bing Webmaster Adressänderung (D3)** | ⬜ offen — als Einziges |
+
+**Schlussprüfung (03.12.2026):** alle 111 URLs liefern auf
+bestattungsscout.de HTTP 200, und alle 111 alten URLs antworten mit 301
+auf exakt die passende neue Adresse — pfad- und query-treu, genau ein
+Hop, keine Schleife.
+
+**Cloudways zeigt „Cloudflare: Disabled" — das ist richtig so.** Diese
+Spalte meint das kostenpflichtige Cloudflare-Add-on von Cloudways, nicht
+den eigenen Cloudflare-Account. Beide Domains laufen nachweislich über
+Cloudflare (`server: cloudflare`, `cf-ray`), und funeralscout.eu stand
+dort schon immer auf „Disabled". Das Add-on **nicht** einschalten: es
+würde eine zweite Cloudflare-Ebene über die bestehenden Zonen legen und
+mit DNS und Redirect-Regel kollidieren.
 
 **Verifiziert nach der Umstellung:** alle 111 URLs liefern HTTP 200; null
 Verweise auf `funeralscout.eu` im ausgelieferten HTML; Memovida-Daten
