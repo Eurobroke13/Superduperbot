@@ -79,6 +79,14 @@ Ein Erdreihengrab kostet in Leverkusen, auf 20 Jahre normiert, **3.561 €**.
 In München sind es 3.345 €, in Köln 2.331 €, in Düsseldorf 2.591 €. Im
 benachbarten Bergisch Gladbach: 1.875 € — also gut die Hälfte.
 
+Das deckt sich mit einer unabhängigen Quelle: Auch in der Übersicht des
+Bundes der Steuerzahler NRW („Friedhofsgebühren 2026", Datenstand
+27.10.2026) steht Leverkusen mit **6.405,79 €** für das Sargwahlgrab an der
+Spitze aller 30 untersuchten NRW-Großstädte — bei einem Anstieg von
+**21 Prozent** gegenüber 2025, dem höchsten Sprung im ganzen Feld. Die
+beiden Auswertungen nutzen unterschiedliche Warenkörbe und kommen
+unabhängig voneinander zum selben Ergebnis.
+
 Zusätzlich ein Fund, der eine eigene Nachfrage wert sein dürfte: Die
 Synopse der Stadt (Anlage 9) nennt für die jährliche Nutzungsgebühr
 **127,74 €**, die beschlossene Gebührentabelle **121,74 €**. Das
@@ -113,11 +121,22 @@ Oberhausen 1.667 €, Hamm 1.352 €, Gütersloh 989 €. Innerhalb des
 Ruhrgebiets liegt zwischen Herne und Oberhausen Faktor 1,6. Benachbarte
 Städte mit vergleichbarer Struktur verlangen das Doppelte voneinander.
 
-**2. In veröffentlichten Vergleichen stecken belegbare Fehler.** Wir haben
-unsere Werte gegen die Übersicht des Bundes der Steuerzahler NRW 2026
-gespiegelt. Bei Solingen und Oberhausen weichen die Zahlen nachweislich von
-den beschlossenen Satzungen ab. (Die Basket-Definition unterscheidet sich,
-das erklärt aber nicht beide Fälle.)
+**2. In der meistzitierten Vergleichstabelle steckt ein belegbarer Fehler.**
+Der Bund der Steuerzahler NRW weist in seiner Übersicht „Friedhofsgebühren
+2026" (Datenstand 27.10.2026) für **Oberhausen eine Trauerhallengebühr von
+260,00 €** aus. Die seit dem 01.04.2026 geltende Gebührensatzung der Stadt
+Oberhausen kennt eine solche Gebühr **nicht** — der Gebührentarif umfasst
+ausschließlich Nutzungsrecht, Grabbereitung, Pflege, Umbettung und
+Verwaltung und endet bei Tarifstelle 5.3. Die Wörter „Trauerhalle",
+„Feierhalle", „Kapelle" und „Aussegnung" kommen im gesamten Dokument nicht
+vor.
+
+Dass der BdSt genau diese Satzung ausgewertet hat, lässt sich zeigen: Seine
+Einzelwerte für Oberhausen stimmen ziffergenau mit dem Tarif überein
+(Grabnutzung Wahlgrab 2.098 € = Tarifstelle 1.1, Grabbereitung 1.328 € =
+Tarifstelle 2.1, Urnenreihengrab 436 € = 1.7 und 469 € = 2.7). Nur die
+Trauerhalle ist hinzugerechnet. Oberhausen erscheint dadurch in beiden
+Spalten um 260 € zu teuer — beim Urnengrab mit 1.165 € statt 905 €.
 
 **3. Eine Falle, in die jeder Vergleich läuft, der die Satzung nicht liest.**
 In Gelsenkirchen steht in der Gebührentabelle ein deutlich günstigeres
@@ -147,9 +166,23 @@ Berlin hat heute die günstigsten Friedhofsgebühren der 20 größten Städte
 Deutschlands: Ein Erdreihengrab kostet, auf 20 Jahre normiert, **780 €** —
 gegenüber 3.345 € in München und 2.841 € in Frankfurt.
 
-Zum **1. Januar 2027** steigt dieser Betrag laut Gebührenordnung der
-landeseigenen Friedhöfe auf **1.001 €**, beim Urnengrab von 639 € auf
-824 €. Das sind **+28 beziehungsweise +29 Prozent** in einem Schritt.
+Zum **1. Januar 2027** steigt dieser Betrag auf **1.001 €**, beim Urnengrab
+von 639 € auf 824 €. Das sind **+28,3 beziehungsweise +29,0 Prozent** in
+einem Schritt. Grundlage ist die Verordnung des Senats zur Änderung der
+Gebührenordnung für die landeseigenen Friedhöfe (Vorlage an das
+Abgeordnetenhaus 19/353): „Diese Verordnung tritt am 1. Januar 2027 in
+Kraft."
+
+Die Erhöhung lässt sich Position für Position nachrechnen:
+
+| Tarifstelle | bisher | ab 01.01.2027 |
+|---|---|---|
+| Überlassung des Nutzungsrechts | 52,00 € | 78,00 € |
+| Friedhofsgrundgebühr je Bestattung | 496,00 € | 575,00 € |
+| Erdbestattung in einer Erdreihengrabstätte | 232,00 € | 348,00 € |
+| **Summe Erdreihengrab** | **780,00 €** | **1.001,00 €** |
+| Urnenbeisetzung (Urnenreihengrabstätte) | 91,00 € | 171,00 € |
+| **Summe Urnenreihengrab** | **639,00 €** | **824,00 €** |
 
 Berlin bleibt damit im Bundesvergleich günstig — aber es ist die mit
 Abstand deutlichste Einzelerhöhung, die wir in unserem Datensatz aus 35
@@ -189,8 +222,10 @@ Unterhaltungsgebühr, Ersteingrünung) und auf eine gemeinsame Laufzeit
 umgerechnet. Jeder Wert ist mit Satzung, Paragraf und Stand-Datum belegt.
 
 Beim Gegenprüfen gegen die verbreitete Übersicht des Bundes der
-Steuerzahler NRW sind uns zwei belegbare Abweichungen aufgefallen — ein
-Hinweis darauf, wie schlecht dieser Markt dokumentiert ist.
+Steuerzahler NRW ist uns eine belegbare Abweichung aufgefallen: Für
+Oberhausen wird dort eine Trauerhallengebühr von 260 € berechnet, die in
+der geltenden Satzung der Stadt nicht existiert. Ein Hinweis darauf, wie
+schlecht dieser Markt dokumentiert ist.
 
 Den vollständigen Datensatz stellen wir gern zur Verfügung, auch exklusiv.
 
@@ -254,14 +289,35 @@ FuneralScout · info@funeralscout.eu · +49 1522 4071886
 4. **Keine Produktwerbung.** Kein Wort über Bestatter-Vermittlung. Der Link
    zur Gebührenseite reicht; den Rest findet die Redaktion selbst.
 
-## Was ich vorher noch prüfen würde
+## Prüfstand (03.12.2026)
 
-- Die **BdSt-Abweichungen** (Solingen, Oberhausen) vor dem Versand des
-  NRW-Pitches noch einmal gegen die aktuelle BdSt-Fassung spiegeln. Wenn
-  eine Redaktion dort nachhakt und die Zahl inzwischen korrigiert wurde,
-  kippt der Absatz.
-- Die **Berliner Erhöhung** zum 01.01.2027 an der Quelle verifizieren
-  (Gebührenordnung der landeseigenen Friedhöfe), weil der ganze Pitch 4
-  daran hängt.
+**Geprüft und belastbar:**
+
+- **Oberhausen / BdSt.** Bestätigt gegen die Originalsatzung
+  (260331_friedhofsgebuehrensatzung_mit_anlage_2026.pdf, in Kraft seit
+  01.04.2026) und gegen die BdSt-Tabelle
+  (Friedhofsgebuehren_BdSt_NRW_2026.pdf, Datenstand 27.10.2026). Die
+  Satzung enthält keinerlei Hallengebühr; die vier übrigen
+  BdSt-Einzelwerte für Oberhausen stimmen ziffergenau mit dem Tarif
+  überein. Gegenprobe: 1.165 € − 260 € = 905 €, exakt unser eigener Wert.
+- **Berlin 01.01.2027.** Bestätigt gegen die Senatsverordnung
+  (Abgeordnetenhaus-Vorlage 19/353). Alle sechs Positionen der Tabelle in
+  Pitch 4 stehen wörtlich in der Synopse. Vor dem Versand noch die
+  Veröffentlichung im GVBl. prüfen — die Vorlage ist beschlossen, aber die
+  Fundstelle im Gesetzblatt sollte man zitieren können.
+- **Leverkusen.** Doppelt belegt: eigene Satzungsauswertung (3.561 €
+  normiert) und BdSt (6.405,79 €, teuerste Stadt, +21 %).
+
+**Zurückgezogen:**
+
+- **Solingen.** Hier stand ursprünglich ein zweiter BdSt-Fehler. Die
+  Behauptung ist **nicht belegbar** und wurde entfernt: Solingen war von
+  Anfang an aus unserem Datensatz ausgeschlossen, weil der geltende
+  Gebührentarif nicht auffindbar ist (die Ortsrechts-PDF der Stadt liefert
+  heute 243 Byte Fehlerseite). Ohne Primärquelle kein Fehlernachweis. Wer
+  Solingen braucht, muss bei der Stadt anrufen.
+
+**Noch zu tun:**
+
 - Für jede angeschriebene Lokalredaktion die **Nachbarstadt-Vergleichszahl**
   einsetzen. Das ist der Satz, der zitiert wird.
