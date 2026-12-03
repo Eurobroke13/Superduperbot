@@ -1,6 +1,33 @@
 # funeralscout.eu → bestattungsscout.de — Migrationsrunbook
 
-Stand: 03.12.2026
+Stand: 03.12.2026 — **Schritte 1–3 erledigt. Offen: Schritt 4 (D1/D2) und Schritt 5.**
+
+## Status
+
+| Schritt | Status |
+|---|---|
+| Cloudways: Domain + SSL für alle vier Namen | ✅ |
+| Cloudflare: alte Redirect-Regel deaktiviert, DNS auf Origin, Proxy an, Full (strict) | ✅ |
+| WordPress `siteurl` + `home` → bestattungsscout.de | ✅ |
+| Marke „FuneralScout" → „BestattungsScout" (Theme, 4 Dateien) | ✅ |
+| Inhalte: 21 Ersetzungen in 15 Seiten/Ratgebern | ✅ |
+| Rank-Math-Titel auf 26 Seiten | ✅ |
+| Rank Math Lokales SEO: Name, Organisation, URL, Logo | ✅ |
+| Seitentitel (blogname) | ✅ |
+| Caches geleert, Sitemaps neu erzeugt (111 URLs) | ✅ |
+| IndexNow: 111 URLs an IndexNow + Bing (beide HTTP 202) | ✅ |
+| **Cloudflare Redirect-Regel funeralscout.eu → bestattungsscout.de (D1)** | ⬜ offen |
+| **Cloudways Primary Domain umstellen (D2)** | ⬜ offen |
+| **Search Console / Bing Webmaster Adressänderung (D3)** | ⬜ offen |
+
+**Verifiziert nach der Umstellung:** alle 111 URLs liefern HTTP 200; null
+Verweise auf `funeralscout.eu` im ausgelieferten HTML; Memovida-Daten
+(Telefon, Bewertung, Standorte) unverändert; Lead-Endpoint erreichbar.
+
+**Bewusst unverändert:** alle E-Mail-Adressen (`info@funeralscout.eu`) und
+die MX-/SPF-/DKIM-/DMARC-Einträge der alten Zone. Die Marke im
+Alternativnamen des Knowledge Graph steht jetzt auf „FuneralScout", damit
+Suchmaschinen die alte und die neue Entität verknüpfen.
 
 ## Ausgangslage (geprüft)
 
