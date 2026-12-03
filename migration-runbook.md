@@ -16,6 +16,11 @@ Stand: 03.12.2026 — **Schritte 1–3 erledigt. Offen: Schritt 4 (D1/D2) und Sc
 | Seitentitel (blogname) | ✅ |
 | Caches geleert, Sitemaps neu erzeugt (111 URLs) | ✅ |
 | IndexNow: 111 URLs an IndexNow + Bing (beide HTTP 202) | ✅ |
+| Wortmarke in `header.php` / `footer.php` (`Funeral<b>Scout</b>`) | ✅ |
+| Neues Social-Share-Bild (og:image) 1200×630 | ✅ |
+| Logo unter neuem Dateinamen, Schema-Logo umgehängt | ✅ |
+| Medien-Titel und Alt-Texte (6 Dateien) | ✅ |
+| Absendername der E-Mails: „FuneralScout" → „BestattungsScout" | ✅ |
 | **Cloudflare Redirect-Regel funeralscout.eu → bestattungsscout.de (D1)** | ⬜ offen |
 | **Cloudways Primary Domain umstellen (D2)** | ⬜ offen |
 | **Search Console / Bing Webmaster Adressänderung (D3)** | ⬜ offen |
@@ -23,6 +28,14 @@ Stand: 03.12.2026 — **Schritte 1–3 erledigt. Offen: Schritt 4 (D1/D2) und Sc
 **Verifiziert nach der Umstellung:** alle 111 URLs liefern HTTP 200; null
 Verweise auf `funeralscout.eu` im ausgelieferten HTML; Memovida-Daten
 (Telefon, Bewertung, Standorte) unverändert; Lead-Endpoint erreichbar.
+
+**Nicht geändert, mit Absicht:** das Theme-Verzeichnis heißt weiterhin
+`funeralscout`. Es taucht nur in Asset-Pfaden und einer Body-CSS-Klasse auf,
+ist für Besucher unsichtbar, und ein Umbenennen würde das aktive Theme
+deaktivieren. Kein Nutzen, echtes Risiko.
+
+Das **Favicon** bleibt ebenfalls, wie es ist: ein Kompass ohne Schrift — er
+trägt den alten Namen nirgends und passt unverändert zur neuen Marke.
 
 **Bewusst unverändert:** alle E-Mail-Adressen (`info@funeralscout.eu`) und
 die MX-/SPF-/DKIM-/DMARC-Einträge der alten Zone. Die Marke im
