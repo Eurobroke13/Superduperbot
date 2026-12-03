@@ -1,4 +1,4 @@
-# FuneralScout — Presse-Pitches (Stand 02.12.2026)
+# BestattungsScout — Presse-Pitches (Stand 03.12.2026)
 
 Datenbasis: 35 Städte, Friedhofsgebührensatzungen im Original geparst
 (20 größte Städte Deutschlands + 15 NRW-Kommunen).
@@ -57,8 +57,9 @@ Für Rückfragen zur Methodik stehe ich jederzeit zur Verfügung.
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
-https://funeralscout.eu/de/friedhofsgebuehren/
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
+https://bestattungsscout.de/de/friedhofsgebuehren/
 
 ---
 
@@ -99,7 +100,8 @@ Nachbarstädten gern zur Verfügung.
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
 
 ---
 
@@ -149,7 +151,8 @@ steht zur Verfügung — gern auch als Tabelle für eine eigene Nachrechnung.
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
 
 ---
 
@@ -193,7 +196,8 @@ den Vergleich gern zur Verfügung.
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
 
 ---
 
@@ -231,7 +235,8 @@ Den vollständigen Datensatz stellen wir gern zur Verfügung, auch exklusiv.
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
 
 ---
 
@@ -255,7 +260,8 @@ ausgewiesen und verlinkt. Gern stellen wir Ihnen die Aufschlüsselung für
 
 Mit freundlichen Grüßen
 Nikos Christodoulias
-FuneralScout · info@funeralscout.eu · +49 1522 4071886
+BestattungsScout · bestattungsscout.de
+info@funeralscout.eu · +49 1522 4071886
 
 ---
 
@@ -321,3 +327,27 @@ FuneralScout · info@funeralscout.eu · +49 1522 4071886
 
 - Für jede angeschriebene Lokalredaktion die **Nachbarstadt-Vergleichszahl**
   einsetzen. Das ist der Satz, der zitiert wird.
+
+---
+
+## Hinweis zur Absenderadresse
+
+Die Signatur nennt **bestattungsscout.de** als Website, aber weiterhin
+**info@funeralscout.eu** als E-Mail. Das ist Absicht, kein Versehen.
+
+Presse-Anschreiben sind Kaltakquise — die am schwersten zustellbare
+Mailkategorie überhaupt. Die alte Domain ist seit rund zwei Monaten über
+Brevo authentifiziert (DKIM, SPF, DMARC) und hat Zustellhistorie; die neue
+Domain hat beides nicht. Ein Versand von einer frisch registrierten Domain
+landet mit hoher Wahrscheinlichkeit im Spam-Ordner, und zwar genau bei den
+Empfängern, auf die es ankommt.
+
+Die saubere Zwischenlösung steht in der Schritt-für-Schritt-Liste:
+`info@bestattungsscout.de` als **Empfangsadresse** einrichten (Risiko null)
+und als **Reply-To** setzen. Dann steht die neue Marke sichtbar in der Mail,
+Antworten laufen auf die neue Adresse, und der Versand bleibt auf der
+eingelaufenen Domain. Der Wechsel der Versandadresse folgt später, nach
+Aufwärmphase.
+
+Kein Journalist stolpert über eine abweichende Mail-Domain. Über eine Mail
+im Spam-Ordner stolpert er auch nicht — er sieht sie nie.
