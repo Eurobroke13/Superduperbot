@@ -41,7 +41,9 @@ Gebührentabellen mit Paragrafenstand.
 Ergebnis für München: Ein Erdreihengrab kostet, auf 20 Jahre Nutzungsrecht
 normiert, **3.345 €**. In Berlin sind es **780 €**, in Leipzig 1.281 €, in
 Münster 1.187 €. München ist damit die teuerste der 20 größten Städte
-Deutschlands — beim Urnengrab mit 1.768 € ebenfalls an der Spitze.
+Deutschlands — beim Urnengrab mit 1.768 € ebenfalls an der Spitze. (Teurer
+ist in unserem Datensatz nur Leverkusen mit 3.561 €, das aber nicht zu den
+20 größten Städten zählt.)
 
 Zur Einordnung, weil es methodisch wichtig ist: In München beträgt die
 Ruhezeit meist zehn Jahre, die Satzung weist 2.505 € aus. Wer das Grab —
@@ -53,11 +55,13 @@ Wir stellen den vollständigen Datensatz samt Quellenlinks gern vorab und
 exklusiv zur Verfügung, inklusive der Einzelpositionen (Nutzungs-,
 Bestattungs- und Unterhaltungsgebühr) für München.
 
-Für Rückfragen zur Methodik stehe ich jederzeit zur Verfügung.
+Für Rückfragen zur Methodik stehe ich jederzeit zur Verfügung — auch
+kurzfristig und telefonisch.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 https://bestattungsscout.de/de/friedhofsgebuehren/
 
@@ -99,8 +103,9 @@ Wir stellen Ihnen die Auswertung, die Fundstellen und den Vergleich mit den
 Nachbarstädten gern zur Verfügung.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 
 ---
@@ -110,12 +115,12 @@ info@funeralscout.eu · +49 1522 4071886
 *Das ist der Pitch mit dem größten journalistischen Eigenwert: nicht
 „Gebühren sind hoch", sondern „die veröffentlichten Vergleiche stimmen nicht".*
 
-**Betreff: Friedhofsgebühren in NRW: Faktor 3,6 zwischen Nachbarstädten — und Fehler in den gängigen Vergleichstabellen**
+**Betreff: Friedhofsgebühren in NRW: 989 € in Gütersloh, 3.561 € in Leverkusen — und ein Fehler in der meistzitierten Vergleichstabelle**
 
 Sehr geehrte Frau / Herr [Name],
 
 wir haben die Friedhofsgebührensatzungen von 35 deutschen Städten geparst,
-davon 24 in Nordrhein-Westfalen, und sind dabei auf drei Dinge gestoßen:
+davon 23 in Nordrhein-Westfalen, und sind dabei auf drei Dinge gestoßen:
 
 **1. Die Spreizung verläuft nicht entlang der Wirtschaftskraft.** Leverkusen
 3.561 €, Herne 2.729 €, Wuppertal 2.626 €, Gelsenkirchen 2.535 € — aber
@@ -150,8 +155,9 @@ Der vollständige Datensatz mit Satzungslinks, Paragrafen und Stand-Daten
 steht zur Verfügung — gern auch als Tabelle für eine eigene Nachrechnung.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 
 ---
@@ -195,8 +201,9 @@ Wir haben die Satzungen aller 35 Städte im Original ausgewertet und stellen
 den Vergleich gern zur Verfügung.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 
 ---
@@ -234,8 +241,9 @@ schlecht dieser Markt dokumentiert ist.
 Den vollständigen Datensatz stellen wir gern zur Verfügung, auch exklusiv.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 
 ---
@@ -259,8 +267,9 @@ ausgewiesen und verlinkt. Gern stellen wir Ihnen die Aufschlüsselung für
 [STADT] und den Vergleich mit den Nachbarstädten zur Verfügung.
 
 Mit freundlichen Grüßen
-Nikos Christodoulias
-BestattungsScout · bestattungsscout.de
+Marlene Hoffmann
+Presse & Partnerbetreuung · BestattungsScout
+bestattungsscout.de
 info@funeralscout.eu · +49 1522 4071886
 
 ---
