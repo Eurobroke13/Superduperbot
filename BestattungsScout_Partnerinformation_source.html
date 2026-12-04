@@ -1,0 +1,369 @@
+<!doctype html><html lang="de"><head><meta charset="utf-8">
+<title>BestattungsScout — Partnerinformation 2026</title>
+<link rel="stylesheet" href="https://bestattungsscout.de/wp-content/themes/funeralscout/assets/css/fonts.css">
+<style>
+:root{--primary:#3f6b8c;--deep:#2f5573;--tint:#e9f0f5;--tint2:#f3f7fa;
+ --sand:#b6906a;--sand-t:#f6efe6;--sage:#5f8a6c;--sage-t:#eaf2ec;
+ --ink:#1b2a33;--ink2:#3b4d57;--ink3:#61727c;--ink4:#8a98a0;
+ --line:#e4ebef;--soft:#f5f8fa;--band:#eef4f7;
+ --serif:"Spectral",Georgia,serif;--sans:"Hanken Grotesk",Arial,sans-serif;}
+*{margin:0;padding:0;box-sizing:border-box}
+@page{size:A4 landscape;margin:0}
+body{font-family:var(--sans);color:var(--ink2);background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.page{width:297mm;height:210mm;position:relative;overflow:hidden;background:#fff;page-break-after:always;display:flex;flex-direction:column}
+.page:last-child{page-break-after:auto}
+.pad{padding:13mm 15mm 0}
+.eyebrow{font-size:7.6pt;letter-spacing:.19em;font-weight:700;color:var(--primary);text-transform:uppercase;margin-bottom:3mm}
+.eyebrow .d{color:var(--sand);margin-right:3px}
+h1{font-family:var(--serif);font-weight:400;color:var(--ink);letter-spacing:-.01em}
+h2{font-family:var(--serif);font-weight:400;color:var(--ink)}
+/* header */
+.hd{display:flex;align-items:center;gap:3mm;padding:9mm 15mm 0}
+.mark{width:11mm;height:11mm;border-radius:3mm;background:linear-gradient(160deg,#5a86a6 0%,var(--primary) 45%,var(--deep) 100%);
+ display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.mark svg{width:6.2mm;height:6.2mm;stroke:#fff;fill:none;stroke-width:2}
+.wm{font-family:var(--serif);font-size:16pt;line-height:1.05;color:var(--ink)}
+.wm b{font-weight:600;color:var(--primary)}
+.wm small{display:block;font-family:var(--sans);font-size:6.3pt;letter-spacing:.24em;color:var(--ink4);text-transform:uppercase;margin-top:.8mm;font-weight:500}
+.pill-r{margin-left:auto;font-size:7.6pt;color:var(--ink3);border:1px solid var(--line);border-radius:99px;padding:1.6mm 4mm}
+/* hero */
+.hero{background:var(--band);padding:9mm 15mm 10mm;margin-top:7mm}
+.hero h1{font-size:30pt;line-height:1.17}
+.pills{display:flex;gap:2.5mm;margin-top:6mm;flex-wrap:wrap}
+.pill{background:#fff;border:1px solid var(--line);border-radius:99px;padding:1.7mm 4mm;font-size:7.9pt;color:var(--ink2)}
+.pill i{color:var(--sage);font-style:normal;font-weight:700;margin-right:1.5mm}
+/* two col */
+.cols{display:flex;gap:11mm;padding:9mm 15mm 0;flex:1}
+.c-l{width:44%}.c-r{flex:1}
+.cols h2{font-size:16pt;margin-bottom:3.5mm}
+.body{font-size:8.6pt;line-height:1.62}
+.body p+p{margin-top:3.5mm}
+.card{border:1px solid var(--line);border-radius:3.5mm;padding:5mm 5.5mm}
+.card.act{border-color:#cfe0ec;box-shadow:0 2px 10px rgba(63,107,140,.07)}
+.cardrow{display:flex;gap:4mm}
+.num{width:6.5mm;height:6.5mm;border-radius:2mm;background:var(--tint);color:var(--deep);
+ font-family:var(--serif);font-size:9pt;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.tag{display:inline-block;font-size:6.9pt;font-weight:700;letter-spacing:.07em;text-transform:uppercase;
+ border-radius:99px;padding:1.1mm 2.8mm}
+.tag.green{background:var(--sage-t);color:#47705a}
+.tag.sand{background:var(--sand-t);color:#8a6a48}
+.card h3{font-family:var(--serif);font-weight:400;font-size:13pt;color:var(--ink);margin:2mm 0 2.5mm}
+.card p{font-size:8.2pt;line-height:1.6}
+.more{display:block;margin-top:3mm;font-size:8pt;color:var(--deep);font-weight:600}
+/* footer */
+.ft{margin-top:auto;display:flex;align-items:center;padding:0 15mm 9mm;font-size:7.4pt;color:var(--ink4)}
+.ft .r{margin-left:auto}
+.wm2{display:flex;align-items:center;gap:2.5mm;color:var(--ink);font-family:var(--serif);font-size:11pt}
+.wm2 b{font-weight:600;color:var(--primary)}
+.wt{white-space:nowrap}
+.mk{width:6.5mm;height:6.5mm;border-radius:1.8mm;background:linear-gradient(160deg,#5a86a6,var(--deep));
+ display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.mk svg{width:3.8mm;height:3.8mm;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round}
+/* page 2 steps */
+.steps{display:flex;gap:7mm;padding:7mm 15mm 0}
+.step{flex:1}
+.sicon{width:9mm;height:9mm;border-radius:2.6mm;background:var(--tint2);border:1px solid var(--line);
+ display:flex;align-items:center;justify-content:center;position:relative;margin-bottom:3.5mm}
+.sicon svg{width:4.6mm;height:4.6mm;stroke:var(--primary);fill:none;stroke-width:2}
+.sbadge{position:absolute;top:-2mm;right:-2mm;width:4.6mm;height:4.6mm;border-radius:50%;background:var(--deep);color:#fff;
+ font-size:6.3pt;font-weight:700;display:flex;align-items:center;justify-content:center}
+.step h3{font-family:var(--sans);font-size:9.6pt;font-weight:600;color:var(--ink);margin-bottom:2mm}
+.step p{font-size:7.9pt;line-height:1.55}
+.chips{display:flex;gap:1.6mm;flex-wrap:wrap;margin-top:2.6mm}
+.chip{font-size:6.8pt;border:1px solid var(--line);border-radius:99px;padding:1mm 2.4mm;color:var(--ink2);background:#fff}
+.chip.g{background:var(--sage-t);border-color:#d6e5da;color:#47705a}
+.chip.s{background:var(--sand-t);border-color:#ecdcc8;color:#8a6a48}
+.chip.b{background:var(--tint);border-color:#d3e2ec;color:var(--deep)}
+/* mock panels */
+.mocks{display:flex;gap:6mm;padding:8mm 15mm 0}
+.mock{flex:1;border:1px solid var(--line);border-radius:3.5mm;overflow:hidden;background:#fff}
+.mhd{background:var(--soft);border-bottom:1px solid var(--line);padding:3mm 4mm;display:flex;align-items:center;gap:2.5mm;font-size:7.6pt;color:var(--ink3)}
+.mhd .av{width:5.5mm;height:5.5mm;border-radius:1.6mm;background:var(--deep);color:#fff;font-family:var(--serif);font-size:7.4pt;display:flex;align-items:center;justify-content:center}
+.mhd b{color:var(--ink);font-weight:600}
+.mhd .r{margin-left:auto}
+.mbody{padding:4mm 4.5mm}
+.mbody h4{font-family:var(--serif);font-weight:400;font-size:11.5pt;color:var(--ink);margin-bottom:3.5mm}
+.kv{display:flex;border-top:1px solid var(--line);padding:2.1mm 0;font-size:7.7pt}
+.kv dt{width:30mm;color:var(--ink4);font-size:6.9pt;letter-spacing:.08em;text-transform:uppercase;padding-top:.4mm}
+.kv dd{color:var(--ink2)}
+.consent{margin-top:3.5mm;background:var(--sage-t);border-radius:2mm;padding:2.4mm 3mm;font-size:7.3pt;color:#47705a}
+.stats{display:flex;gap:2.5mm;margin-bottom:3.5mm}
+.stat{flex:1;border:1px solid var(--line);border-radius:2.4mm;padding:3mm;text-align:left}
+.stat b{display:block;font-family:var(--serif);font-size:15pt;color:var(--primary);font-weight:400}
+.stat span{font-size:6.9pt;color:var(--ink3)}
+.lrow{display:flex;align-items:center;gap:3mm;border-top:1px solid var(--line);padding:2.6mm 0;font-size:7.7pt}
+.lrow .d{color:var(--ink4);width:16mm}
+.lrow .r{margin-left:auto}
+/* page 3 browser mock */
+.p3{display:flex;gap:8mm;padding:7mm 15mm 0;flex:1}
+.brow{flex:1;border:1px solid var(--line);border-radius:3.5mm;overflow:hidden;align-self:flex-start}
+.bnav{background:#fff;border-bottom:1px solid var(--line);padding:3mm 4mm;display:flex;align-items:center;gap:3mm;font-size:7.2pt;color:var(--ink3)}
+.bnav .lk{margin-left:auto;display:flex;gap:4mm}
+.bbody{padding:4mm 4.5mm 5mm;background:#fff}
+.crumb{font-size:6.9pt;color:var(--ink4);margin-bottom:2mm}
+.bbody h3{font-family:var(--serif);font-weight:400;font-size:14pt;color:var(--ink);margin-bottom:4mm}
+.lst{border:1.3px solid #cfe0ec;border-radius:3mm;padding:3.5mm 4mm;position:relative;background:#fff}
+.lst .flags{display:flex;gap:2mm;margin-bottom:2.5mm}
+.flag{font-size:6.3pt;font-weight:700;letter-spacing:.09em;text-transform:uppercase;border-radius:1.4mm;padding:.9mm 2.2mm;background:var(--ink);color:#fff}
+.flag.g{background:var(--sand-t);color:#8a6a48}
+.lrowx{display:flex;align-items:center;gap:3.5mm}
+.logo-ph{width:14mm;height:14mm;border-radius:2.4mm;background:var(--soft);border:1px solid var(--line);
+ display:flex;align-items:center;justify-content:center;font-size:6.4pt;color:var(--ink4);flex:0 0 auto}
+.lst h4{font-family:var(--sans);font-size:9.8pt;font-weight:600;color:var(--ink)}
+.lst .meta{font-size:7.4pt;color:var(--ink3);margin-top:.8mm}
+.btn{margin-left:auto;background:var(--deep);color:#fff;border-radius:2mm;padding:2.4mm 4.5mm;font-size:8pt;font-weight:600;white-space:nowrap}
+.btn.ghost{background:#fff;color:var(--deep);border:1px solid var(--line);font-weight:500}
+.lst.min{border:1px solid var(--line);margin-top:2.5mm;padding:2.8mm 4mm}
+.pts{width:62mm}
+.pt{display:flex;gap:3mm;margin-bottom:5mm}
+.pt .n{width:5.6mm;height:5.6mm;border-radius:50%;background:var(--sand-t);color:#8a6a48;font-size:7pt;font-weight:700;
+ display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+.pt h4{font-size:9pt;font-weight:600;color:var(--ink);margin-bottom:1.4mm}
+.pt p{font-size:7.7pt;line-height:1.55}
+/* page 4 */
+.two{display:flex;gap:6mm;padding:6mm 15mm 0}
+.two .card{flex:1}
+.ck{display:flex;gap:2.6mm;font-size:8.2pt;line-height:1.5;margin-top:2.8mm;color:var(--ink2)}
+.ck i{color:var(--sage);font-style:normal;font-weight:700}
+.secth{display:flex;align-items:baseline;padding:8mm 15mm 0}
+.secth h2{font-size:15pt}
+.secth .r{margin-left:auto;font-size:7.6pt;color:var(--ink3)}
+.tl{display:flex;gap:0;padding:4mm 15mm 0}
+.tl .m{flex:1;border-top:2px solid var(--line);padding:3mm 4mm 0 0}
+.tl .m:last-child{border-top-color:var(--sand)}
+.tl .m b{display:block;font-size:8.6pt;color:var(--ink);font-weight:600;margin-bottom:1.4mm}
+.tl .m span{font-size:7.6pt;color:var(--ink3);line-height:1.5;display:block}
+.nxt{margin:8mm 15mm 0;background:var(--soft);border:1px solid var(--line);border-radius:3.5mm;padding:5mm 6mm;display:flex;gap:8mm}
+.nxt .l{width:40%}
+.nxt .g{flex:1;display:flex;gap:7mm}
+.nxt .g>div{flex:1}
+</style></head><body>
+
+<!-- ============ PAGE 1 ============ -->
+<section class="page">
+  <div class="hd">
+    <div class="mark"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg></div>
+    <div class="wm">Bestattungs<b>Scout</b><small>Bestattungen vergleichen</small></div>
+    <div class="pill-r">Partnerinformation 2026</div>
+  </div>
+
+  <div class="hero">
+    <div class="eyebrow"><span class="d">—</span> Für Bestattungsinstitute</div>
+    <h1>Drei Monate kostenfreie Anfragen<br>von Familien aus Ihrer Region.</h1>
+    <div class="pills">
+      <span class="pill"><i>✓</i>Ohne Vertrag</span>
+      <span class="pill"><i>✓</i>Ohne Aufnahmegebühr</span>
+      <span class="pill"><i>✓</i>Keine Provision auf den Auftragswert</span>
+      <span class="pill"><i>✓</i>DSGVO-konform</span>
+    </div>
+  </div>
+
+  <div class="cols">
+    <div class="c-l">
+      <div class="eyebrow"><span class="d">—</span> Über uns</div>
+      <h2>Was BestattungsScout leistet</h2>
+      <div class="body">
+        <p>BestattungsScout ist ein unabhängiges Informations- und Vergleichsportal zu Bestattungskosten. Für derzeit 35 deutsche Städte stellen wir die offiziellen Friedhofsgebühren – Grabnutzungs- und Bestattungsgebühr – einzeln aufgeschlüsselt dar, jeweils mit Verweis auf die zugrunde liegende Gebührensatzung und deren Stand.</p>
+        <p>BestattungsScout ist selbst kein Bestatter und erbringt keine Bestattungsleistungen.</p>
+      </div>
+    </div>
+    <div class="c-r">
+      <div class="eyebrow"><span class="d">—</span> Zusammenarbeit</div>
+      <h2>Zwei Formen der Partnerschaft</h2>
+      <div style="display:flex;gap:5mm">
+        <div class="card" style="flex:1">
+          <div class="cardrow"><span class="num">1</span><span class="tag green">Für alle Partner</span></div>
+          <h3>Anfragenvermittlung</h3>
+          <p>Anfragen von Familien werden nach sachlichen Kriterien an höchstens drei passende Partner weitergeleitet.</p>
+          <span class="more">→ Seite 2</span>
+        </div>
+        <div class="card" style="flex:1">
+          <div class="cardrow"><span class="num">2</span><span class="tag sand">Optional, monatlich</span></div>
+          <h3>Premium-Partnerschaft</h3>
+          <p>Hervorgehobene, als Anzeige gekennzeichnete Darstellung auf Stadt- oder Startseite.</p>
+          <span class="more">→ Seite 3</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ft"><span>bestattungsscout.de</span><span class="r">1 / 4</span></div>
+</section>
+
+<!-- ============ PAGE 2 ============ -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow"><span class="d">—</span> Partnerschaft 1 · Für alle Partner</div>
+    <h1 style="font-size:21pt">Anfragenvermittlung: von der Familie in Ihr Postfach</h1>
+  </div>
+
+  <div class="steps">
+    <div class="step">
+      <div class="sicon"><span class="sbadge">1</span><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></div>
+      <h3>Familie stellt Anfrage</h3>
+      <p>Über unsere Website – mit Bestattungsart, Ort und Budgetrahmen.</p>
+      <div class="chips"><span class="chip g">Einwilligung DSGVO</span></div>
+    </div>
+    <div class="step">
+      <div class="sicon"><span class="sbadge">2</span><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M10 18h4"/></svg></div>
+      <h3>Sachliche Zuordnung</h3>
+      <p>Ausschließlich nach objektiven Kriterien, rotierend unter allen geeigneten Partnern.</p>
+      <div class="chips"><span class="chip">Bestattungsart</span><span class="chip">Einzugsgebiet</span><span class="chip">Budgetrahmen</span></div>
+    </div>
+    <div class="step">
+      <div class="sicon"><span class="sbadge">3</span><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg></div>
+      <h3>Höchstens drei Partner</h3>
+      <p>Sie erhalten die Anfrage per E-Mail, gekennzeichnet als Sofortbedarf oder Vorsorge.</p>
+      <div class="chips"><span class="chip s">Sofortbedarf</span><span class="chip b">Vorsorge</span></div>
+    </div>
+    <div class="step">
+      <div class="sicon"><span class="sbadge">4</span><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15v3M12 9v9M17 12v6"/></svg></div>
+      <h3>Monatlicher Bericht</h3>
+      <p>Übersicht über alle an Sie weitergeleiteten Anfragen.</p>
+    </div>
+  </div>
+
+  <div class="mocks">
+    <div class="mock" style="flex:1.25">
+      <div class="mhd"><span class="av">B</span><span><b>BestattungsScout Anfragen</b> an anfragen@ihr-institut.de</span><span class="r"><span class="chip s">● Sofortbedarf</span></span></div>
+      <div class="mbody">
+        <h4>Neue Anfrage: Feuerbestattung in Ihrem Einzugsgebiet</h4>
+        <dl>
+          <div class="kv"><dt>Bestattungsart</dt><dd>Feuerbestattung mit Urnenbeisetzung</dd></div>
+          <div class="kv"><dt>Ort</dt><dd>[PLZ] · [Stadtteil]</dd></div>
+          <div class="kv"><dt>Budgetrahmen</dt><dd>Wie von der Familie angegeben</dd></div>
+          <div class="kv"><dt>Kontakt</dt><dd>[Name] · [Telefon] · [E-Mail]</dd></div>
+        </dl>
+        <div class="consent">✓&nbsp; Die Familie hat der Weitergabe ihrer Kontaktdaten ausdrücklich zugestimmt.</div>
+      </div>
+    </div>
+    <div class="mock">
+      <div class="mhd"><b style="font-family:var(--serif);font-size:11pt;font-weight:400">Monatsbericht</b><span class="r"><span class="chip">[Monat] 2026</span></span></div>
+      <div class="mbody">
+        <div class="stats">
+          <div class="stat"><b>[X]</b><span>Anfragen</span></div>
+          <div class="stat"><b>[X]</b><span>Sofortbedarf</span></div>
+          <div class="stat"><b>[X]</b><span>Vorsorge</span></div>
+        </div>
+        <div class="lrow"><span class="d">[TT.MM.]</span><span>Feuerbestattung · [PLZ]</span><span class="r"><span class="chip s">Sofortbedarf</span></span></div>
+        <div class="lrow"><span class="d">[TT.MM.]</span><span>Baumbestattung · [PLZ]</span><span class="r"><span class="chip b">Vorsorge</span></span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ft">
+    <span class="wm2"><span class="mk"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg></span><span class="wt">Bestattungs<b>Scout</b></span></span>
+    <span class="r">Darstellung beispielhaft · 2 / 4</span>
+  </div>
+</section>
+
+<!-- ============ PAGE 3 ============ -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow"><span class="d">—</span> Partnerschaft 2 · Optional, monatlich</div>
+    <h1 style="font-size:21pt">Premium-Partnerschaft: sichtbar, bevor eine Anfrage gestellt wird</h1>
+  </div>
+
+  <div class="p3">
+    <div class="brow">
+      <div class="bnav">
+        <span class="wm2" style="font-size:10pt"><span class="mk" style="width:5.8mm;height:5.8mm;border-radius:1.6mm"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg></span><span class="wt">Bestattungs<b>Scout</b></span></span>
+        <span class="lk"><span>So funktioniert's</span><span>Bestattungsarten</span><span>Städte</span><span>Ratgeber</span></span>
+      </div>
+      <div class="bbody">
+        <div class="crumb">BestattungsScout › Deutschland › [Stadt]</div>
+        <h3>Partner-Bestatter in [Stadt]</h3>
+        <div class="lst">
+          <div class="flags"><span class="flag">Anzeige</span><span class="flag g">★ Gründungspartner</span></div>
+          <div class="lrowx">
+            <span class="logo-ph">LOGO</span>
+            <div>
+              <h4>[Ihr Bestattungsinstitut]</h4>
+              <div class="meta">[Stadtteil] · [Straße]</div>
+              <div class="meta">[Kurzbeschreibung Ihres Hauses]</div>
+              <div class="chips"><span class="chip">Feuerbestattung</span><span class="chip">Erdbestattung</span></div>
+            </div>
+            <span class="btn">Anfrage stellen →</span>
+          </div>
+        </div>
+        <div class="lst min"><div class="lrowx"><span class="logo-ph" style="width:10mm;height:10mm">LOGO</span>
+          <div><h4 style="font-size:9pt">[Partnerinstitut]</h4><div class="meta">[Stadtteil]</div></div>
+          <span class="btn ghost">Anfrage stellen</span></div></div>
+        <div class="lst min"><div class="lrowx"><span class="logo-ph" style="width:10mm;height:10mm">LOGO</span>
+          <div><h4 style="font-size:9pt">[Partnerinstitut]</h4><div class="meta">[Stadtteil]</div></div>
+          <span class="btn ghost">Anfrage stellen</span></div></div>
+      </div>
+    </div>
+
+    <div class="pts">
+      <div class="pt"><span class="n">1</span><div><h4>Oberste Position</h4><p>Auf der Seite Ihrer Stadt bzw. auf der Startseite – für Familien sichtbar, bevor sie eine Anfrage stellen.</p></div></div>
+      <div class="pt"><span class="n">2</span><div><h4>Eigenes Profil</h4><p>Logo, Kurzbeschreibung, Bestattungsarten und direkte Kontaktmöglichkeit.</p></div></div>
+      <div class="pt"><span class="n">3</span><div><h4>Transparent als Anzeige</h4><p>Für Besucher klar gekennzeichnet – ohne Einfluss auf die neutrale Zuteilung von Anfragen.</p></div></div>
+    </div>
+  </div>
+
+  <div class="ft">
+    <span class="wm2"><span class="mk"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg></span><span class="wt">Bestattungs<b>Scout</b></span></span>
+    <span class="r">Darstellung beispielhaft · 3 / 4</span>
+  </div>
+</section>
+
+<!-- ============ PAGE 4 ============ -->
+<section class="page">
+  <div class="pad">
+    <div class="eyebrow"><span class="d">—</span> Überblick</div>
+    <h1 style="font-size:21pt">Was jede Partnerschaft umfasst</h1>
+  </div>
+
+  <div class="two">
+    <div class="card">
+      <span class="tag green">Für alle Partner</span>
+      <h3 style="font-size:15pt">Anfragenvermittlung</h3>
+      <div class="ck"><i>✓</i><span>Anfragen von Familien aus Ihrem Einzugsgebiet</span></div>
+      <div class="ck"><i>✓</i><span>Neutrale, rotierende Zuteilung an höchstens drei Partner</span></div>
+      <div class="ck"><i>✓</i><span>Kennzeichnung Sofortbedarf / Vorsorge</span></div>
+      <div class="ck"><i>✓</i><span>Monatlicher Bericht</span></div>
+    </div>
+    <div class="card act">
+      <span class="tag sand">Optional, monatlich</span>
+      <h3 style="font-size:15pt">Premium-Partnerschaft</h3>
+      <div class="ck"><i>✓</i><span>Alles aus der Anfragenvermittlung</span></div>
+      <div class="ck"><i>✓</i><span>Hervorgehobene Platzierung auf Stadt- bzw. Startseite</span></div>
+      <div class="ck"><i>✓</i><span>Sichtbar, bevor Familien eine Anfrage stellen</span></div>
+      <div class="ck"><i>✓</i><span>Transparent als Anzeige gekennzeichnet</span></div>
+    </div>
+  </div>
+
+  <div class="secth"><h2>Gründungspartner-Angebot</h2><span class="r">Für die ersten fünf Partner je Stadt</span></div>
+  <div class="tl">
+    <div class="m"><b>Monat 1</b><span>Premium-Platz kostenfrei</span></div>
+    <div class="m"><b>Monat 2</b><span>Premium-Platz kostenfrei</span></div>
+    <div class="m"><b>Monat 3</b><span>Premium-Platz kostenfrei</span></div>
+    <div class="m"><b>Danach</b><span>Freie Entscheidung · bevorzugte Konditionen</span></div>
+  </div>
+
+  <div class="nxt">
+    <div class="l">
+      <div class="eyebrow" style="color:var(--sand)"><span class="d">—</span> Nächste Schritte</div>
+      <p style="font-size:8.2pt;line-height:1.6">Eine kurze Antwort auf unsere E-Mail genügt. Nach Eingang Ihrer Angaben bestätigen wir Ihnen die Aufnahme schriftlich.</p>
+    </div>
+    <div class="g">
+      <div>
+        <div class="ck" style="margin-top:0"><i>✓</i><span>Firmenname und Ansprechpartner</span></div>
+        <div class="ck"><i>✓</i><span>Stadt bzw. Einzugsgebiet</span></div>
+        <div class="ck"><i>✓</i><span>Sofortbedarf, Vorsorge oder beides</span></div>
+      </div>
+      <div>
+        <div class="ck" style="margin-top:0"><i>✓</i><span>E-Mail für Anfragen</span></div>
+        <div class="ck"><i>✓</i><span>Angebotene Bestattungsarten</span></div>
+        <div class="ck"><i>✓</i><span>Interesse an einem Gründungspartner-Platz</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ft">
+    <span class="wm2"><span class="mk"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/><path d="M2 12h20"/></svg></span><span class="wt">Bestattungs<b>Scout</b></span></span>
+    <span class="r">Marlene Hoffmann · Partnerbetreuung · info@funeralscout.eu · 4 / 4</span>
+  </div>
+</section>
+</body></html>
