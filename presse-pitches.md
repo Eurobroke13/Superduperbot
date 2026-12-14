@@ -162,43 +162,69 @@ info@funeralscout.eu · +49 1522 4071886
 
 ---
 
-## Pitch 4 — Berlin (Tagesspiegel, Berliner Zeitung, B.Z., rbb24)
+## Pitch 4 — Berlin (Tagesspiegel, Berliner Zeitung, rbb24)
 
-*Zeitlich gebunden: die Erhöhung gilt ab 01.01.2027. Spätestens Mitte
-Dezember rausschicken, sonst ist der Aufhänger weg.*
+*ACHTUNG: Die B.Z. hat am 14.08.2026 bereits über die Verordnung berichtet
+("bis zu 50 Prozent"). Der Pitch wurde deshalb neu aufgehängt: nicht "die
+Gebühren steigen", sondern (a) was das in 17 Tagen für ein normales
+Reihengrab bedeutet und (b) dass Berlin auch danach die günstigste der 20
+größten Städte bleibt. Die B.Z. als Erstberichterstatterin wird offen
+genannt — das ist bei einer Redaktion, die das Thema kennt, der einzige
+Weg, ernst genommen zu werden. Zeitlich gebunden: Aufhänger ist der
+01.01.2027.*
 
-**Betreff: Berliner Friedhofsgebühren steigen zum 1. Januar um 28 Prozent**
+**Betreff: Ab 1. Januar 1.001 statt 780 Euro — und Berlin bleibt trotzdem die günstigste Großstadt Deutschlands**
 
 Sehr geehrte Frau / Herr [Name],
 
-Berlin hat heute die günstigsten Friedhofsgebühren der 20 größten Städte
-Deutschlands: Ein Erdreihengrab kostet, auf 20 Jahre normiert, **780 €** —
-gegenüber 3.345 € in München und 2.841 € in Frankfurt.
+dass die Berliner Friedhofsgebühren zum 1. Januar steigen, ist seit dem
+Sommer bekannt — die B.Z. hat im August über die Senatsverordnung
+berichtet. Was bisher fehlt, ist die Einordnung: Was zahlt eine Familie
+künftig für ein ganz normales Grab, und wo steht Berlin damit im
+Bundesvergleich?
 
-Zum **1. Januar 2027** steigt dieser Betrag auf **1.001 €**, beim Urnengrab
-von 639 € auf 824 €. Das sind **+28,3 beziehungsweise +29,0 Prozent** in
-einem Schritt. Grundlage ist die Verordnung des Senats zur Änderung der
-Gebührenordnung für die landeseigenen Friedhöfe (Vorlage an das
-Abgeordnetenhaus 19/353): „Diese Verordnung tritt am 1. Januar 2027 in
-Kraft."
+Wir haben dafür die Friedhofsgebührensatzungen von 35 deutschen Städten im
+Original ausgewertet — nicht Pressemitteilungen, sondern die beschlossenen
+Gebührentabellen mit Paragrafenstand.
 
-Die Erhöhung lässt sich Position für Position nachrechnen:
+**1. Was sich in 17 Tagen für ein Reihengrab ändert**
 
 | Tarifstelle | bisher | ab 01.01.2027 |
 |---|---|---|
 | Überlassung des Nutzungsrechts | 52,00 € | 78,00 € |
 | Friedhofsgrundgebühr je Bestattung | 496,00 € | 575,00 € |
 | Erdbestattung in einer Erdreihengrabstätte | 232,00 € | 348,00 € |
-| **Summe Erdreihengrab** | **780,00 €** | **1.001,00 €** |
+| **Summe Erdreihengrab** | **780,00 €** | **1.001,00 €** (+28,3 %) |
 | Urnenbeisetzung (Urnenreihengrabstätte) | 91,00 € | 171,00 € |
-| **Summe Urnenreihengrab** | **639,00 €** | **824,00 €** |
+| **Summe Urnenreihengrab** | **639,00 €** | **824,00 €** (+29,0 %) |
 
-Berlin bleibt damit im Bundesvergleich günstig — aber es ist die mit
-Abstand deutlichste Einzelerhöhung, die wir in unserem Datensatz aus 35
-Städten gefunden haben, und sie trifft Familien ohne Übergangsregelung.
+Zur Einordnung der Zahlen: Die B.Z. nannte im August die Sätze für das
+Wahlgrab (Bestattungsgebühr 285 auf 428 Euro). Unsere Werte beziehen sich
+auf das Reihengrab, also dieselbe Verordnung, andere Grabart. Beide Angaben
+stehen in der Synopse der Vorlage an das Abgeordnetenhaus (19/353).
 
-Wir haben die Satzungen aller 35 Städte im Original ausgewertet und stellen
-den Vergleich gern zur Verfügung.
+**2. Berlin bleibt auch danach die günstigste der 20 größten Städte**
+
+Für dasselbe Erdreihengrab, auf 20 Jahre Nutzungsrecht normiert: Berlin ab
+2027 1.001 €, Leipzig 1.281 €, Dresden 1.313 €, Köln 2.331 €, Frankfurt
+2.841 €, Nürnberg 2.950 €, München 3.345 €.
+
+München kostet damit mehr als das Dreifache von Berlin — auch nach der
+Erhöhung. Das ist der Satz, der in Berlin bisher nirgends steht.
+
+**3. Der Sprung ist dennoch ungewöhnlich groß**
+
++28,3 Prozent in einem Schritt, ohne Übergangsregelung. Zum Vergleich: Die
+höchste Einzelsteigerung, die der Bund der Steuerzahler NRW für 2026
+ermittelt hat, lag bei 21 Prozent (Leverkusen).
+
+Berlin ist außerdem die einzige der 35 untersuchten Städte, für die uns
+bereits eine beschlossene Erhöhung zum 1. Januar 2027 vorliegt.
+
+Den vollständigen Datensatz samt Satzungslinks, Paragrafen und Stand-Daten
+stellen wir gern zur Verfügung — gern auch als Tabelle für eine eigene
+Nachrechnung. Für Rückfragen zur Methodik stehe ich jederzeit zur
+Verfügung, auch kurzfristig und telefonisch.
 
 Mit freundlichen Grüßen
 Marlene Hoffmann
