@@ -407,3 +407,36 @@ Set on the **Superduperbot** service; shared to cron services via Railway variab
 - `GET /health` — DB connectivity + scheduler status
 - `GET /pnl` — Full portfolio snapshot (plain text)
 - `GET /run` — Trigger a manual bot run (auth required)
+
+---
+
+## E-Mail-Entwürfe (FuneralScout / BestattungsScout) — Regel
+
+**Nie eine blanke Domain in einen Gmail-Entwurf schreiben.** Gmail
+linkifiziert jede domain-artige Zeichenfolge beim Anlegen des Entwurfs und
+ersetzt sie durch `https://www.google.com/url?q=...&source=gmail&ust=...`.
+
+Getestet am 15.12.2026 mit vier Varianten — **alle vier** wurden umgeschrieben:
+
+| geschrieben als | Ergebnis |
+|---|---|
+| `<a href="https://bestattungsscout.de/">bestattungsscout.de</a>` | href → google.com/url |
+| `<span>bestattungsscout.de</span>` | wird zum Link auf google.com/url |
+| `bestattungsscout.de` (Klartext) | wird zum Link auf google.com/url |
+| `www.bestattungsscout.de` | wird zum Link auf google.com/url |
+
+**Der entscheidende Unterschied:** Bei einem reinen Text-Body (`body`) wird
+der *sichtbare Text selbst* zur hässlichen Tracking-URL — der Empfänger
+liest `https://www.google.com/url?q=...` in der Signatur. Bei `htmlBody`
+bleibt der sichtbare Text sauber, nur das `href` wird umgeschrieben.
+
+**Regel für künftige Entwürfe:**
+
+1. Immer `htmlBody` benutzen, nie nur `body`.
+2. Keine blanke Domain in der Signatur. Marke als Wort („BestattungsScout"),
+   Kontakt über die E-Mail-Adresse. `mailto:` wird **nicht** umgeschrieben.
+3. Tabellen als echte `<table>`, nicht per Leerzeichen ausgerichtet — im
+   Plain-Text-Body kollabieren die Spalten zu einem Leerzeichen und die
+   Tabelle kommt zerschossen an.
+4. Absenderadresse bleibt `info@funeralscout.eu`, bis die neue Domain in
+   Brevo authentifiziert und aufgewärmt ist (siehe presse-pitches.md).
