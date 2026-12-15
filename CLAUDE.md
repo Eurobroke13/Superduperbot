@@ -433,8 +433,22 @@ bleibt der sichtbare Text sauber, nur das `href` wird umgeschrieben.
 **Regel für künftige Entwürfe:**
 
 1. Immer `htmlBody` benutzen, nie nur `body`.
-2. Keine blanke Domain in der Signatur. Marke als Wort („BestattungsScout"),
-   Kontakt über die E-Mail-Adresse. `mailto:` wird **nicht** umgeschrieben.
+2. **URL trotzdem immer mit rein** — korrigiert am 15.12.2026. Die frühere
+   Fassung dieser Regel („keine blanke Domain in der Signatur") hat dazu
+   geführt, dass zwei Presse-Pitches **ohne jede URL** rausgingen: Signatur
+   nur „BestattungsScout · info@funeralscout.eu", also Markenname und
+   *alte* Domain, die nicht zueinander passen. Bei einem Presse-Pitch, dessen
+   ganzer Zweck eine Zitierung ist, ist das der schlimmere Fehler.
+   - Der umgeschriebene `href` ist **kosmetisch**, nicht funktional: In
+     `htmlBody` bleibt der *sichtbare* Text exakt erhalten, und genau den
+     liest und kopiert eine Redaktion. Nachgetestet mit vollständigen
+     `https://`-URLs (Anker, Klartext, Anchor-Text ohne Domain) — alle fünf
+     Varianten: `href` umgeschrieben, sichtbarer Text sauber.
+   - Immer die **vollständige URL mit `https://`** schreiben. Ohne Schema
+     baut Gmail ein `http://`-Ziel.
+   - Ein Link in einer E-Mail ist ohnehin **nie ein Backlink** — SEO-Wert
+     hat er null. Die URL dient Auffindbarkeit und Glaubwürdigkeit.
+   - `mailto:` und `tel:` werden **nicht** umgeschrieben.
 3. Tabellen als echte `<table>`, nicht per Leerzeichen ausgerichtet — im
    Plain-Text-Body kollabieren die Spalten zu einem Leerzeichen und die
    Tabelle kommt zerschossen an.
