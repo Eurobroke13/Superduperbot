@@ -48,9 +48,16 @@ export async function initTradesTable() {
       reasons       JSONB,
       signal_set    JSONB,
       journal       TEXT,
+      mfe_pct       NUMERIC,
+      mae_pct       NUMERIC,
       raw           JSONB NOT NULL
     )
   `);
+
+  // Existing deployments already have the table, so CREATE TABLE IF NOT EXISTS
+  // above is a no-op for them — add the excursion columns explicitly.
+  await pool.query(`ALTER TABLE trades ADD COLUMN IF NOT EXISTS mfe_pct NUMERIC`);
+  await pool.query(`ALTER TABLE trades ADD COLUMN IF NOT EXISTS mae_pct NUMERIC`);
 
   // Index for common queries
   await pool.query(`
@@ -82,9 +89,9 @@ export function buildTradeInsert(trade) {
       symbol, direction, entry_price, exit_price, size, leverage, notional,
       pnl, pnl_pct, reason, setup_type, approval_type, score, risk_reward,
       atr_val, hold_hours, is_partial, partial_pct, was_liquidated, regime,
-      opened_at, closed_at, reasons, signal_set, journal, raw
+      opened_at, closed_at, reasons, signal_set, journal, mfe_pct, mae_pct, raw
     ) VALUES (
-      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28
     ) RETURNING id`,
     values: [
       trade.symbol,
@@ -112,6 +119,8 @@ export function buildTradeInsert(trade) {
       JSON.stringify(trade.reasons || []),
       JSON.stringify(trade.signalSet || []),
       trade.journal || null,
+      trade.mfePct ?? null,
+      trade.maePct ?? null,
       JSON.stringify(trade)
     ]
   };

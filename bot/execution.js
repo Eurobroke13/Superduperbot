@@ -257,6 +257,7 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     lunarGalaxyScore: candidate.lunarGalaxyScore ?? null,
     liquidationPrice: liqPrice,
     maxFavorable: price,
+    maxAdverse: price,
     forceClose: false,
     openedAt: new Date().toISOString(),
     tranches: {
