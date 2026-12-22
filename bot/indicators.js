@@ -634,30 +634,58 @@ export function volumeConfirmation(volumes, lookback = 20) {
   };
 }
 
+/**
+ * Detect a liquidity trap: price breaks a level, fails, and closes back inside.
+ *
+ * HISTORY — why this was rewritten (Dec 2026). The original used independent
+ * `.some()` calls over DIFFERENT levels:
+ *
+ *     brokeAbove  = resistances.some(r => recentHighs.some(h => h > r));
+ *     closedBelow = resistances.some(r => price < r);          // ← may be a different r!
+ *
+ * So it fired whenever ANY resistance had been poked in the last 5 bars while
+ * ANY (possibly other) resistance sat overhead — which describes almost any
+ * coin inside a range. Live result over 356,764 logged decisions: **78.9% of
+ * all candidates were classified `liquidity-trap`**, and 54% of those were
+ * then hard-zeroed by the sweep-confirmation gate. A real liquidity trap is
+ * rare; this was detecting "price is in a range".
+ *
+ * The rewrite requires the break and the failure to be THE SAME LEVEL, with
+ * the breach inside a short lookback and the current close back on the
+ * original side by a meaningful margin.
+ */
+
+// How many recent bars may contain the breach.
+const TRAP_LOOKBACK_BARS = 5;
+// Breach must exceed the level by this fraction to count as a real poke.
+const TRAP_BREAK_MARGIN = 0.003;   // 0.3%
+// Price must have returned this far back inside the level to count as failed.
+const TRAP_RECLAIM_MARGIN = 0.001; // 0.1%
+
 export function detectLiquidityTrap(price, closes, srLevels, highs = [], lows = []) {
-  const recentCloses = closes.slice(-5);
-  const recentLows = lows.length ? lows.slice(-5) : recentCloses;
-  const recentHighs = highs.length ? highs.slice(-5) : recentCloses;
+  const recentCloses = closes.slice(-TRAP_LOOKBACK_BARS);
+  const recentLows = lows.length ? lows.slice(-TRAP_LOOKBACK_BARS) : recentCloses;
+  const recentHighs = highs.length ? highs.slice(-TRAP_LOOKBACK_BARS) : recentCloses;
 
-  const brokeAbove = srLevels.resistances.some((resistance) =>
-    recentHighs.some((high) => high > resistance)
+  // Bull trap: the SAME resistance was pierced by >margin and price is now
+  // back below it by >reclaim margin.
+  const bullTrap = (srLevels.resistances || []).some((resistance) =>
+    Number.isFinite(resistance) &&
+    resistance > 0 &&
+    recentHighs.some((high) => high > resistance * (1 + TRAP_BREAK_MARGIN)) &&
+    price < resistance * (1 - TRAP_RECLAIM_MARGIN)
   );
-  const closedBelow = srLevels.resistances.some((resistance) => price < resistance);
+  if (bullTrap) return "bull-trap";
 
-  const brokeBelow = srLevels.supports.some((support) =>
-    recentLows.some((low) => low < support)
+  // Bear trap: the SAME support was pierced and price has reclaimed it.
+  const bearTrap = (srLevels.supports || []).some((support) =>
+    Number.isFinite(support) &&
+    support > 0 &&
+    recentLows.some((low) => low < support * (1 - TRAP_BREAK_MARGIN)) &&
+    price > support * (1 + TRAP_RECLAIM_MARGIN)
   );
-  const closedAbove = srLevels.supports.some((support) => price > support);
+  if (bearTrap) return "bear-trap";
 
-  const significantBreakBelow = srLevels.supports.some((support) =>
-    recentLows.some((low) => low < support * 0.997)
-  );
-  const significantBreakAbove = srLevels.resistances.some((resistance) =>
-    recentHighs.some((high) => high > resistance * 1.003)
-  );
-
-  if (brokeAbove && closedBelow && significantBreakAbove) return "bull-trap";
-  if (brokeBelow && closedAbove && significantBreakBelow) return "bear-trap";
   return "none";
 }
 
