@@ -157,7 +157,8 @@ app.get("/pnl", async (_, res) => {
         text += `   Entry: $${(pos.entryPrice || 0).toFixed(6)}  Now: $${currentPrice.toFixed(6)}\n`;
         text += `   PnL: $${pnl.toFixed(2)} (${pnlPct.toFixed(1)}%)\n`;
         text += `   SL: $${(pos.sl || 0).toFixed(6)}  TP: $${(pos.tp || 0).toFixed(6)}\n`;
-        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | Tranches: ${tranchesFilled}/3\n`;
+        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
+        if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
       }
@@ -172,7 +173,8 @@ app.get("/pnl", async (_, res) => {
 
     text += "=== TOTALS ===\n";
     text += `Unrealized PnL: $${totalUnrealized.toFixed(2)}\n`;
-    text += `Realized PnL:   $${totalRealized.toFixed(2)}\n`;
+    text += `Realized PnL:   $${totalRealized.toFixed(2)} (after fees)\n`;
+    text += `Fees paid:      $${(state.trades || []).reduce((sum, t) => sum + (t.fees || 0), 0).toFixed(2)} on closed trades\n`;
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
@@ -239,7 +241,8 @@ app.get("/PNL", async (_, res) => {
         text += `   Entry: $${(pos.entryPrice || 0).toFixed(6)}  Now: $${currentPrice.toFixed(6)}\n`;
         text += `   PnL: $${pnl.toFixed(2)} (${pnlPct.toFixed(1)}%)\n`;
         text += `   SL: $${(pos.sl || 0).toFixed(6)}  TP: $${(pos.tp || 0).toFixed(6)}\n`;
-        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | Tranches: ${tranchesFilled}/3\n`;
+        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
+        if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
       }
@@ -254,7 +257,8 @@ app.get("/PNL", async (_, res) => {
 
     text += "=== TOTALS ===\n";
     text += `Unrealized PnL: $${totalUnrealized.toFixed(2)}\n`;
-    text += `Realized PnL:   $${totalRealized.toFixed(2)}\n`;
+    text += `Realized PnL:   $${totalRealized.toFixed(2)} (after fees)\n`;
+    text += `Fees paid:      $${(state.trades || []).reduce((sum, t) => sum + (t.fees || 0), 0).toFixed(2)} on closed trades\n`;
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;

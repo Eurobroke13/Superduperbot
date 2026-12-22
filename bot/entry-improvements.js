@@ -14,6 +14,8 @@
 // Drop this file into bot/ and import what you need.
 // =============================================================================
 
+import { MR_SL_ATR_MULT } from "./config.js";
+
 
 // =============================================================================
 // FIX 1 — EARLY REVERSAL STOP TIGHTENING
@@ -311,7 +313,7 @@ export function scoreSidewaysMeanReversion({
 
     if (score < 4.5) return null;
 
-    const sl = price - atrVal * 1.2;
+    const sl = price - atrVal * MR_SL_ATR_MULT;
     const meanTarget = Math.min(currentEMA20 || bbMiddle, vwapVal || bbMiddle);
     const tp = meanTarget > price ? meanTarget - atrVal * 0.1 : price + atrVal * 1.5;
 
@@ -353,7 +355,7 @@ export function scoreSidewaysMeanReversion({
 
     if (score < 4.5) return null;
 
-    const sl = price + atrVal * 1.2;
+    const sl = price + atrVal * MR_SL_ATR_MULT;
     const meanTarget = Math.max(currentEMA20 || bbMiddle, vwapVal || bbMiddle);
     const tp = meanTarget < price ? meanTarget + atrVal * 0.1 : price - atrVal * 1.5;
 

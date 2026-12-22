@@ -98,7 +98,9 @@ test("openPositionGradual - opens long with tranche-1 (40%) cash deduction", () 
   // riskAmount=300, slDist=5, size=60, notional=6000 -> capped to maxNotional=1000
   // tranche1 = 40% of 1000 = 400
   assert.equal(pos.notional, 400);
-  assert.equal(state.cash, 10000 - 400);
+  // 4x leverage → $1600 exposure × 0.05% taker = $0.80 entry fee
+  assert.ok(Math.abs(state.cash - (10000 - 400 - 0.8)) < 1e-9);
+  assert.ok(Math.abs(pos.entryFees - 0.8) < 1e-9);
   assert.equal(pos.tranches.filledCount, 1);
   assert.equal(pos.tranches.plan.totalNotional, 1000);
 });

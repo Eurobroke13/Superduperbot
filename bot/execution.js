@@ -2,6 +2,7 @@ import {
   ATR_SL_MULT,
   DRAWDOWN_LIMIT,
   MAX_POSITION_SHARE,
+  mrFlags,
   RISK_PCT
 } from "./config.js";
 import {
@@ -14,6 +15,9 @@ import {
   trackAtrHistory
 } from "./stats.js";
 import { fetchCandles } from "./market-data.js";
+import { tradingFee } from "./friction.js";
+import { buildMrPlan } from "./mean-reversion.js";
+import { checkMinRR } from "./risk-gates.js";
 import { ichimoku, macd, rsiSeries, vwap } from "./indicators.js";
 
 const EXECUTION_LOG_LIMIT = 150;
@@ -197,26 +201,45 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     };
   }
 
+  const isMR = setupType === "mean-reversion";
+  const singleEntry = isMR && mrFlags.singleEntry;
+  const mrPlan = isMR && mrFlags.meanTp ? buildMrPlan(candidate, candidate.mrRange || null) : null;
+  if (isMR && mrFlags.meanTp) {
+    // Price moves between scoring and entry. Re-check at the real entry price:
+    // the mean must still be ahead of us and worth the risk.
+    const rr = mrPlan ? Math.abs(tp - price) / slDist : 0;
+    if (!checkMinRR({ ...candidate, riskReward: rr }).allowed) {
+      console.log(`[${symbol}] Skipped: mean target too close at entry price (R:R ${rr.toFixed(2)})`);
+      return { opened: false, reason: "mr-target-too-close", details: { riskReward: roundValue(rr, 2) } };
+    }
+  }
+
   let totalSize = riskAmount / slDist;
   let totalNotional = totalSize * price;
-  const maxNotional = currVal * MAX_POSITION_SHARE;
+  // The 10%-of-equity cap is hit on practically every trade, which silently
+  // erased every "half size" instruction above it. A single-entry MR trade goes
+  // in all at once, so its size cuts must be applied to the cap itself.
+  const maxNotional = currVal * MAX_POSITION_SHARE * (singleEntry ? Math.min(1, combinedRiskMult) : 1);
   if (totalNotional > maxNotional) {
     totalNotional = maxNotional;
     totalSize = totalNotional / price;
   }
 
-  const tranche1Pct = 0.40;
+  const tranche1Pct = singleEntry ? 1 : 0.40;
   const tranche1Notional = totalNotional * tranche1Pct;
   const tranche1Size = totalSize * tranche1Pct * leverage;
 
-  if (tranche1Notional > state.cash) {
-    console.log(`[${symbol}] Cash too low ($${state.cash.toFixed(2)} < $${tranche1Notional.toFixed(2)})`);
+  const entryLiquidity = /limit$/.test(candidate.entryType || "") ? "maker" : "taker";
+  const entryFee = tradingFee(tranche1Size, price, entryLiquidity);
+
+  if (tranche1Notional + entryFee > state.cash) {
+    console.log(`[${symbol}] Cash too low ($${state.cash.toFixed(2)} < $${(tranche1Notional + entryFee).toFixed(2)})`);
     return {
       opened: false,
       reason: "cash-too-low",
       details: {
         cash: roundValue(state.cash, 2),
-        needed: roundValue(tranche1Notional, 2)
+        needed: roundValue(tranche1Notional + entryFee, 2)
       }
     };
   }
@@ -232,7 +255,7 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     ? price + atrVal * 1.5
     : price - atrVal * 1.5;
 
-  state.cash -= tranche1Notional;
+  state.cash -= tranche1Notional + entryFee;
 
   state.positions[symbol] = {
     symbol,
@@ -243,9 +266,13 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     effectiveExposure: tranche1Notional * leverage,
     leverage,
     sl,
-    tp,
+    tp: mrPlan?.farTarget ?? tp,
     atrVal,
     riskReward,
+    entryFees: entryFee,      // entry-side fees not yet charged to a closed trade
+    entryLiquidity,
+    singleEntry,
+    ...(mrPlan ? { mrPlan } : {}),
     score: effectiveScore,
     rawScore: candidate.rawScore ?? score,
     adjustedScore: candidate.adjustedScore ?? null,
@@ -257,14 +284,15 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     lunarGalaxyScore: candidate.lunarGalaxyScore ?? null,
     liquidationPrice: liqPrice,
     maxFavorable: price,
-    maxAdverse: price,
+    mfePrice: price,
+    maePrice: price,
     forceClose: false,
     openedAt: new Date().toISOString(),
     tranches: {
       plan: {
         totalSize: totalSize * leverage,
         totalNotional,
-        tranche1: { pct: 0.40, filled: true, price, size: tranche1Size, notional: tranche1Notional },
+        tranche1: { pct: tranche1Pct, filled: true, price, size: tranche1Size, notional: tranche1Notional },
         tranche2: { pct: 0.35, filled: false, triggerPrice: tranche2Trigger, size: 0, notional: 0 },
         tranche3: { pct: 0.25, filled: false, triggerPrice: tranche3Trigger, size: 0, notional: 0 }
       },
@@ -293,9 +321,13 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   };
 
   console.log(
-    `🟢 [${symbol}] OPEN ${signal.toUpperCase()} T1/3 @$${price.toFixed(6)} | ` +
-    `$${tranche1Notional.toFixed(2)} margin (40% of $${totalNotional.toFixed(2)}) | ` +
-    `T2@$${tranche2Trigger.toFixed(6)} T3@$${tranche3Trigger.toFixed(6)} | ` +
+    `🟢 [${symbol}] OPEN ${signal.toUpperCase()} ${singleEntry ? "single entry" : "T1/3"} @$${price.toFixed(6)} | ` +
+    (singleEntry
+      ? `$${tranche1Notional.toFixed(2)} margin | `
+      : `$${tranche1Notional.toFixed(2)} margin (40% of $${totalNotional.toFixed(2)}) | ` +
+        `T2@$${tranche2Trigger.toFixed(6)} T3@$${tranche3Trigger.toFixed(6)} | `) +
+    (mrPlan ? `Mean@$${mrPlan.meanTarget.toFixed(6)} Far@${mrPlan.farTarget === null ? "none" : `$${mrPlan.farTarget.toFixed(6)}`} | ` : "") +
+    `Fee:$${entryFee.toFixed(2)} (${entryLiquidity}) | ` +
     `Score:${effectiveScore} [${(reasons || []).join(",")}]`
   );
   pushExecutionEvent(state, {
@@ -307,6 +339,8 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     requestedEntryPrice: roundValue(price),
     filledEntryPrice: roundValue(price),
     initialMargin: roundValue(tranche1Notional, 2),
+    entryFee: roundValue(entryFee, 4),
+    entryLiquidity,
     plannedTotalMargin: roundValue(totalNotional, 2),
     requestedSize: roundValue(totalSize * leverage),
     filledSize: roundValue(tranche1Size),
@@ -341,7 +375,7 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
 
 export async function checkTranches(pos, price, state, deps = {}) {
   const { notifyTrade = async () => {} } = deps;
-  if (!pos.tranches) return;
+  if (!pos.tranches || pos.singleEntry) return;
 
   const plan = pos.tranches.plan;
 
@@ -353,9 +387,12 @@ export async function checkTranches(pos, price, state, deps = {}) {
     if (triggered) {
       const t2Notional = plan.totalNotional * plan.tranche2.pct;
       const t2Size = plan.totalSize * plan.tranche2.pct;
+      const t2Fee = tradingFee(t2Size, price);
 
-      if (t2Notional <= state.cash) {
-        state.cash -= t2Notional;
+      if (t2Notional + t2Fee <= state.cash) {
+        state.cash -= t2Notional + t2Fee;
+        pos.entryFees = (pos.entryFees || 0) + t2Fee;
+        pos.lastAddAt = new Date().toISOString();
         pos.size += t2Size;
         pos.notional += t2Notional;
         pos.effectiveExposure = pos.notional * pos.leverage;
@@ -416,9 +453,12 @@ export async function checkTranches(pos, price, state, deps = {}) {
     if (triggered) {
       const t3Notional = plan.totalNotional * plan.tranche3.pct;
       const t3Size = plan.totalSize * plan.tranche3.pct;
+      const t3Fee = tradingFee(t3Size, price);
 
-      if (t3Notional <= state.cash) {
-        state.cash -= t3Notional;
+      if (t3Notional + t3Fee <= state.cash) {
+        state.cash -= t3Notional + t3Fee;
+        pos.entryFees = (pos.entryFees || 0) + t3Fee;
+        pos.lastAddAt = new Date().toISOString();
         pos.size += t3Size;
         pos.notional += t3Notional;
         pos.effectiveExposure = pos.notional * pos.leverage;
@@ -475,7 +515,7 @@ export async function checkTranches(pos, price, state, deps = {}) {
 export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
   const { notifyTrade = async () => {}, _fetchCandles = fetchCandles } = deps;
 
-  if (pos.dcaApplied) return;
+  if (pos.dcaApplied || pos.singleEntry) return;
 
   const hoursOpen = (Date.now() - new Date(pos.openedAt).getTime()) / 3600000;
   if (hoursOpen < 4) return;
@@ -545,14 +585,17 @@ export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
     const dcaSize = oldSize * dcaPct;
     const dcaNotional = pos.notional * dcaPct;
 
-    if (dcaNotional > state.cash) {
+    const dcaFee = tradingFee(dcaSize, price);
+
+    if (dcaNotional + dcaFee > state.cash) {
       console.log(`[DCA ${pos.symbol}] Insufficient cash.`);
       return;
     }
 
     pos.entryPrice = (pos.entryPrice * oldSize + price * dcaSize) / (oldSize + dcaSize);
 
-    state.cash -= dcaNotional;
+    state.cash -= dcaNotional + dcaFee;
+    pos.entryFees = (pos.entryFees || 0) + dcaFee;
     pos.notional += dcaNotional;
     pos.size += dcaSize;
     pos.effectiveExposure = pos.notional * pos.leverage;

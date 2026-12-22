@@ -24,6 +24,8 @@ const TP_REASONS = [
 const FULL_TP_REASONS = [
   "take-profit-full",
   "take-profit-hit",
+  "mr-mean-target",
+  "mr-far-target",
 ];
 
 const OVERBOUGHT_SIGNALS = [

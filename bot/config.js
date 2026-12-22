@@ -56,10 +56,26 @@ export const MR_PRIMARY_THRESHOLD    = 5.0;
 // price reverts. Live, RLS stopped out on a −0.33% move (−$5.80) — its 1h ATR
 // was so compressed that the 2×ATR stop sat inside the noise. (Quote volume was
 // NOT the issue: RLS does $272M/24h. The stop was simply too tight.) If the
-// projected MR stop (ATR_SL_MULT × ATR/price) is closer than this floor, the
+// projected MR stop (MR_SL_ATR_MULT × ATR/price) is closer than this floor, the
 // entry is skipped with reason `mr-stop-too-tight`. Tunable — raise to demand
 // more room (skips more compressed-tape MR), lower to allow tighter stops.
 export const MR_MIN_STOP_DISTANCE_PCT = 0.008;  // 0.8% of entry price
+// The stop MR trades REALLY use. The floor above used to be tested against
+// ATR_SL_MULT (2.0), so a "0.8%" floor was letting through stops of 0.48%.
+export const MR_SL_ATR_MULT = 1.2;
+
+// ── Sideways / mean-reversion overhaul (Dec 2026) ────────────────────────────
+// Each feature has its own off-switch: set the env var to "false" on BOTH the
+// main server and the runner. Read at call time so tests can toggle them.
+const flag = (name) => process.env[name] !== "false";
+export const mrFlags = {
+  get singleEntry() { return flag("MR_SINGLE_ENTRY"); },   // no scale-in, no DCA
+  get meanTp()      { return flag("MR_MEAN_TP"); },        // 65% at the mean, rest at far side
+  get rangeCheck()  { return flag("MR_RANGE_CHECK"); },    // choppiness + touches
+  get oiFilter()    { return flag("MR_OI_FILTER"); },      // open interest building against us
+  get btcShock()    { return flag("MR_BTC_SHOCK_FILTER"); },
+  get limitEntry()  { return flag("MR_LIMIT_ENTRIES"); }   // rest a maker order at the edge
+};
 
 export const CANDLE_LIMIT       = 500;
 export const DRAWDOWN_LIMIT     = 0.15;

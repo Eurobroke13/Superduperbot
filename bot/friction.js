@@ -34,6 +34,15 @@ const LIQUIDITY_MULT = {
   // Everything else defaults to 1.0
 };
 
+/**
+ * Exchange fee for one fill in the live paper bot. `size` must already include
+ * leverage — OKX charges on the full exposure, not on the margin put up.
+ */
+export function tradingFee(size, price, liquidity = "taker") {
+  const fee = Math.abs(size * price) * (liquidity === "maker" ? MAKER_FEE_PCT : TAKER_FEE_PCT);
+  return Number.isFinite(fee) ? fee : 0;
+}
+
 function getLiquidityMult(symbol) {
   return LIQUIDITY_MULT[symbol] ?? 1.0;
 }

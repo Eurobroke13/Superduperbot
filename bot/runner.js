@@ -7,6 +7,7 @@ import {
   MAX_POSITIONS,
   MEAN_REVERSION_PRIMARY,
   MR_PRIMARY_THRESHOLD,
+  mrFlags,
   REQUIRE_CLAUDE_APPROVAL,
   SETTLEMENT_AVOID_MINUTES,
   SHORTS_BEAR_ONLY
@@ -24,11 +25,19 @@ import {
   fetchCryptoPanicNews,
   fetchFundingRate,
   fetchLunarCrush,
+  fetchOpenInterestHistory,
   getApiHealth
 } from "./market-data.js";
 import { atr } from "./indicators.js";
 import { detectRegime } from "./regime.js";
 import {
+  analyzeRange,
+  assessOpenInterest,
+  checkCoinRange,
+  detectBtcShock
+} from "./mean-reversion.js";
+import {
+  barExtremesSinceEntry,
   checkGraduatedExit,
   closePosition,
   executePartialClose,
@@ -58,6 +67,7 @@ import {
   pruneEntryCooldowns,
   queueEntry,
   tickEntryPolicy,
+  tickMrLimit,
   tickRetestPaper
 } from "./entry-policy.js";
 import {
@@ -177,6 +187,26 @@ function pushDecisionLog(state, entry) {
   insertDecisionLog(entry).catch(err =>
     console.error("[HISTORY-STORE]", err.message)
   );
+}
+
+/** Decision-log row for what finally happened to a queued limit order. */
+function pendingDecision(state, candidate, outcome, skipReason, details = null) {
+  return {
+    timestamp: new Date().toISOString(),
+    symbol: candidate.symbol,
+    regime: state.lastRegime?.label || "unknown",
+    setupType: candidate.setupType || "unknown",
+    signal: candidate.signal,
+    score: roundValue(candidate.score, 3),
+    reasons: [...new Set(candidate.reasons || [])].slice(0, 20),
+    approvalType: candidate.approvalType || null,
+    h4Trend: candidate.h4Trend || "unknown",
+    fundingRate: candidate.fundingRate ?? null,
+    correlationBlocked: false,
+    outcome,
+    skipReason,
+    details
+  };
 }
 
 function getSetupFingerprint(candidate) {
@@ -303,17 +333,35 @@ export async function runBot(env, deps) {
 }
 
 async function processPendingEntries(env, state, deps) {
-  const { notifyTrade = async () => {}, sendTelegram = async () => {} } = deps;
+  const {
+    notifyTrade = async () => {},
+    sendTelegram = async () => {},
+    _fetchCandles = fetchCandles,
+    _fetchAllTickers = fetchAllTickers
+  } = deps;
   ensureEntryPolicyState(state);
 
   const symbols = pendingEntrySymbols(state);
   if (symbols.length === 0) return;
 
-  const tickers = await fetchAllTickers();
+  const tickers = await _fetchAllTickers();
   const livePrices = {};
   if (tickers) {
     for (const t of tickers) {
       if (t.last) livePrices[t.contract] = t.last;
+    }
+  }
+
+  // MR limits get pulled when the reason for placing them is gone.
+  let mrAbort = null;
+  if (Object.values(state.pendingLimits).some(o => o.kind === "mr-edge")) {
+    if (state.lastRegime?.label !== "sideways") {
+      mrAbort = `regime-now-${state.lastRegime?.label || "unknown"}`;
+    } else if (mrFlags.btcShock) {
+      try {
+        const btc = detectBtcShock(await _fetchCandles("BTC-USDT-SWAP", "15m", 60));
+        if (btc.shock) mrAbort = `btc-shock: ${btc.reason}`;
+      } catch (_) { /* fail open */ }
     }
   }
 
@@ -326,17 +374,28 @@ async function processPendingEntries(env, state, deps) {
     }
 
     try {
-      const candles = await fetchCandles(symbol, "15m", 5);
-      if (!candles || candles.length === 0) continue;
-      const candle = candles[candles.length - 1];
+      const isMrLimit = state.pendingLimits[symbol]?.kind === "mr-edge";
+      const candles = await _fetchCandles(symbol, "15m", 8);
+      if ((!candles || candles.length === 0) && !isMrLimit) continue;
+      const candle = candles?.[candles.length - 1];
 
-      tickRetestPaper(state, symbol, candle);
-      const result = tickEntryPolicy(state, symbol, candle);
+      if (candle) tickRetestPaper(state, symbol, candle);
+      const result = isMrLimit
+        ? tickMrLimit(state, symbol, { candles, livePrice: livePrices[symbol], abort: mrAbort })
+        : tickEntryPolicy(state, symbol, candle);
 
       if (result.action === "fill") {
         if (Object.keys(state.positions).length >= MAX_POSITIONS) {
           console.log(`[${symbol}] Limit filled but skipped: all slots full`);
           continue;
+        }
+        if (isMrLimit) {
+          // Other positions may have opened while this order was waiting.
+          const exposure = checkCorrelationExposure(result.candidate, state);
+          if (!exposure.allowed) {
+            console.log(`[${symbol}] Limit fill skipped: ${exposure.reason}`);
+            continue;
+          }
         }
 
         const openResult = openPositionGradual(result.candidate, state, livePrices, env, {
@@ -345,6 +404,7 @@ async function processPendingEntries(env, state, deps) {
         if (openResult.opened) {
           await notifyTrade("OPEN", result.candidate, state, env);
           console.log(`[${symbol}] Limit entry filled @$${result.fillPrice}`);
+          pushDecisionLog(state, pendingDecision(state, result.candidate, "opened", "limit-filled"));
         } else {
           console.log(`[${symbol}] Limit fill skipped: ${openResult.reason || "open-failed"}`);
         }
@@ -352,6 +412,7 @@ async function processPendingEntries(env, state, deps) {
 
       if (result.action === "cancel") {
         console.log(`[${symbol}] Pending limit cancelled: ${result.reason}`);
+        if (isMrLimit) pushDecisionLog(state, pendingDecision(state, result.pending.candidate, "cancelled", "limit-cancelled", { why: result.reason }));
       }
     } catch (err) {
       console.error(`[PENDING ${symbol}]`, err.message || err);
@@ -381,12 +442,14 @@ async function checkAllExits(env, state, deps) {
     notifyTrade,
     updateCoinHistory,
     updateDynamicWeights,
-    updateRegimeStats
+    updateRegimeStats,
+    _fetchCandles = fetchCandles,
+    _fetchAllTickers = fetchAllTickers
   } = deps;
 
   ensureEntryPolicyState(state);
 
-  const tickers = await fetchAllTickers();
+  const tickers = await _fetchAllTickers();
   const livePrices = {};
 
   if (tickers) {
@@ -398,7 +461,7 @@ async function checkAllExits(env, state, deps) {
   const positionsToClose = [];
   for (const symbol of Object.keys(state.positions)) {
     try {
-      const candles = await fetchCandles(symbol, "15m", 100);
+      const candles = await _fetchCandles(symbol, "15m", 100);
       if (!candles || candles.length < 50) {
         const fallbackPrice = livePrices[symbol];
         const pos = state.positions[symbol];
@@ -418,8 +481,6 @@ async function checkAllExits(env, state, deps) {
       const lows = candles.map(c => c.low);
       const last = candles[candles.length - 1];
       const price = livePrices[symbol] || last.close;
-      const high = last.high;
-      const low = last.low;
       const atrVal = atr(highs, lows, closes, 14);
       const pos = state.positions[symbol];
 
@@ -441,7 +502,8 @@ async function checkAllExits(env, state, deps) {
       await checkDCA(pos, price, atrVal, state, env, { notifyTrade });
 
       // ── Fix 1: mean-reversion custom exit ──
-      if (pos.setupType === "mean-reversion") {
+      // (positions with an mrPlan are handled inside checkGraduatedExit)
+      if (pos.setupType === "mean-reversion" && !pos.mrPlan) {
         const mrExit = checkMeanReversionExit(pos, price, atrVal, hoursOpen);
         if (mrExit.exit) {
           positionsToClose.push({ ...pos, exitPrice: price, exitReason: mrExit.reason });
@@ -463,25 +525,32 @@ async function checkAllExits(env, state, deps) {
         continue;
       }
 
+      const { high, low } = barExtremesSinceEntry(pos, last, price);
       const exit = checkGraduatedExit(pos, price, high, low, atrVal);
       if (exit.exit) {
-        positionsToClose.push({ ...pos, exitPrice: price, exitReason: exit.reason });
+        positionsToClose.push({
+          ...pos,
+          exitPrice: exit.fillPrice ?? price,
+          exitReason: exit.reason,
+          exitLiquidity: exit.liquidity
+        });
       } else if (exit.partial && exit.partialCloses) {
         for (const pc of exit.partialCloses) {
-          executePartialClose(symbol, price, pc.pct, pc.reason, pos, state, {
+          const fill = pc.fillPrice ?? price;
+          const record = executePartialClose(symbol, fill, pc.pct, pc.reason, pos, state, {
             updateCoinHistory,
             updateDynamicWeights,
-            updateRegimeStats
+            updateRegimeStats,
+            liquidity: pc.liquidity
           });
           await notifyTrade("PARTIAL", {
             symbol,
             direction: pos.direction,
-            exitPrice: price,
+            exitPrice: fill,
             reason: pc.reason,
             pct: pc.pct,
-            pnl: pos.direction === "long"
-              ? (price - pos.entryPrice) * pos.size * pc.pct
-              : (pos.entryPrice - price) * pos.size * pc.pct
+            pnl: record.pnl,
+            fees: record.fees
           }, state, env);
         }
         if (pos.size < 0.0001 || pos.notional < 1) {
@@ -511,12 +580,13 @@ async function checkAllExits(env, state, deps) {
     for (const p of positionsToClose) {
       if (state.positions[p.symbol]) {
         const journal = claudeResult.journals[p.symbol] || null;
-        closePosition(p.symbol, p.exitPrice, p.exitReason, state.positions[p.symbol], state, journal, {
+        const record = closePosition(p.symbol, p.exitPrice, p.exitReason, state.positions[p.symbol], state, journal, {
           updateCoinHistory,
           updateDynamicWeights,
-          updateRegimeStats
+          updateRegimeStats,
+          liquidity: p.exitLiquidity
         });
-        await notifyTrade("CLOSE", p, state, env);
+        await notifyTrade("CLOSE", { ...p, pnl: record.pnl, fees: record.fees }, state, env);
       }
     }
   } catch (err) {
@@ -526,7 +596,8 @@ async function checkAllExits(env, state, deps) {
         closePosition(p.symbol, p.exitPrice, p.exitReason, state.positions[p.symbol], state, null, {
           updateCoinHistory,
           updateDynamicWeights,
-          updateRegimeStats
+          updateRegimeStats,
+          liquidity: p.exitLiquidity
         });
       }
     }
@@ -675,6 +746,7 @@ async function phaseRegimeAndExits(env, state, deps) {
           pos.sl = Math.max(pos.sl, pos.entryPrice);
         }
         if (pos.sl !== prevSl) {
+          pos.stopMovedAt = new Date().toISOString();
           tightenedSymbols.push(`${pos.symbol} ${pos.direction} SL ${prevSl.toFixed(6)}→${pos.sl.toFixed(6)}`);
           console.log(`[REGIME] Auto-tightened ${pos.symbol} ${pos.direction} to breakeven (${prevLabel}→${regime.label})`);
         }
@@ -727,6 +799,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     _fetchAllContracts = fetchAllContracts,
     _fetchCandles      = fetchCandles,
     _fetchFundingRate  = fetchFundingRate,
+    _fetchOpenInterest = fetchOpenInterestHistory,
     _fetchLunarCrush   = fetchLunarCrush,
     _loadTodayTrades   = loadTodayTrades,
     _scoreSymbol       = scoreSymbol,
@@ -756,6 +829,8 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     autoCandidates: 0,
     claudeCandidates: 0,
     openedCount: 0,
+    queuedCount: 0,
+    queuedBySetup: {},
     blockedByReason: {},
     openedBySetup: {},
     openedBySignal: {},
@@ -970,6 +1045,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
       scanSummary.openedCount += 1;
       incrementCount(scanSummary.openedBySetup, entry.setupType);
       incrementCount(scanSummary.openedBySignal, entry.signal);
+    } else if (outcome === "queued") {
+      scanSummary.queuedCount += 1;
+      incrementCount(scanSummary.queuedBySetup, entry.setupType);
     } else if (outcome === "skipped") {
       incrementCount(scanSummary.skippedByReason, skipReason || "unknown");
       incrementCount(scanSummary.blockedByReason, skipReason || "unknown");
@@ -1095,6 +1173,29 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     }
   }
 
+  // ── MR: is it safe to fade right now, and is THIS coin actually ranging? ──
+  const blockMr = (c, reason, detail = "") => {
+    c.score = 0;
+    c._blockReason = reason;
+    incrementCount(scanSummary.blockedByReason, reason);
+    console.log(`[${c.symbol}] MR blocked: ${reason}${detail ? ` (${detail})` : ""}`);
+  };
+  const mrCandidates = topSignals.filter(c => c.score > 0 && c.setupType === "mean-reversion");
+  if (mrCandidates.length > 0 && mrFlags.btcShock) {
+    let btc = { shock: false };
+    try {
+      btc = detectBtcShock(await _fetchCandles("BTC-USDT-SWAP", "15m", 60));
+    } catch (_) { /* fail open */ }
+    if (btc.shock) for (const c of mrCandidates) blockMr(c, "mr-btc-shock", btc.reason);
+  }
+  for (const c of mrCandidates) {
+    if (c.score === 0) continue;
+    c.mrRange = analyzeRange(c._candles1h);
+    if (!mrFlags.rangeCheck) continue;
+    const check = checkCoinRange(c.mrRange);
+    if (!check.ok) blockMr(c, check.reason, check.detail);
+  }
+
   // ── MR: fetch 15m candles then apply go/no-go gate ──
   for (const c of topSignals) {
     if (c.score === 0 || c.setupType !== "mean-reversion") continue;
@@ -1105,11 +1206,30 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     const mr = applyMrGate(c, confirmMeanReversionEntry);
     if (mr.blocked) {
       c.score = 0;
+      c._blockReason = "mr-entry-gate";
       incrementCount(scanSummary.blockedByReason, mr.blockReason);
     } else if (mr.adjustedScore !== undefined) {
       c.adjustedScore = mr.adjustedScore;
       c.positionSizeMultiplier = mr.positionSizeMultiplier;
       if (mr.patterns?.length) c.reasons.push(...mr.patterns);
+    }
+  }
+
+  // ── MR: last, because it costs one request per surviving coin ──
+  if (mrFlags.oiFilter) {
+    for (const c of mrCandidates) {
+      if (c.score === 0) continue;
+      let oi = null;
+      try { oi = await _fetchOpenInterest(c.symbol); } catch (_) { /* fail open */ }
+      const verdict = assessOpenInterest(c, oi, c._candles1h);
+      c.oiChange = verdict.change;
+      const pct = verdict.change === null ? "" : `OI ${(verdict.change * 100).toFixed(1)}% in 4h`;
+      if (verdict.action === "block") blockMr(c, "mr-oi-building", pct);
+      else if (verdict.action === "flush") {
+        // A tag only: no score, so no extra leverage, until results show it helps.
+        c.reasons.push("mr-oi-flush");
+        console.log(`[${c.symbol}] MR: forced selling/covering likely (${pct})`);
+      }
     }
   }
 
@@ -1215,7 +1335,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   // in place before the sweep hard-zero is ever softened to a penalty.
   const MAX_CONCURRENT_MR = 2;
   const MAX_CONCURRENT_LT = 3;
-  const openMR = Object.values(state.positions).filter(p => p.setupType === "mean-reversion").length;
+  // Waiting MR limit orders hold a place too — they can all fill at once.
+  const openMR = [...Object.values(state.positions), ...Object.values(state.pendingLimits || {})]
+    .filter(p => p.setupType === "mean-reversion").length;
   const openLT = Object.values(state.positions).filter(p => p.setupType === "liquidity-trap").length;
   let mrBudget = Math.max(0, MAX_CONCURRENT_MR - openMR);
   let ltBudget = Math.max(0, MAX_CONCURRENT_LT - openLT);
@@ -1267,7 +1389,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
       finalizeDecision(
         candidate,
         "rejected",
-        candidate._sweepBlocked ? "no-confirmed-sweep" : "below-threshold",
+        candidate._sweepBlocked ? "no-confirmed-sweep" : (candidate._blockReason || "below-threshold"),
         { details: { threshold: roundValue(entryThreshold, 3) } }
       );
     } else if (!consideredSet.has(candidate.symbol)) {
@@ -1283,7 +1405,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
       if (canOpen) {
         const staged = await _stageCandidateEntry(c, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
         if (staged) {
-          finalizeDecision(c, "opened", null, { approvalType });
+          finalizeDecision(c, stagedOutcome(staged), null, { approvalType });
         } else {
           finalizeDecision(c, "skipped", "entry-not-staged", { approvalType });
         }
@@ -1307,7 +1429,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     console.log(`[SCAN] FAST Qualified:${qualified.length} Auto:${autoList.length} ClaudeBypassed:${claudeList.length}`);
     console.log(
       `[SCAN SUMMARY] scored:${scanSummary.candidatesScored}/${scanSummary.batchScanned} ` +
-      `qualified:${scanSummary.candidatesQualified} opened:${scanSummary.openedCount} ` +
+      `qualified:${scanSummary.candidatesQualified} opened:${scanSummary.openedCount} queued:${scanSummary.queuedCount} ` +
       `blocked:${blockedSummary || "none"} | openedBySetup:${openedSummary || "none"}`
     );
     return;
@@ -1318,7 +1440,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     if (approvalType === "claude-cached" || autoApproveFn(c, regime)) {
       const staged = await _stageCandidateEntry(c, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
       if (staged) {
-        finalizeDecision(c, "opened", null, { approvalType });
+        finalizeDecision(c, stagedOutcome(staged), null, { approvalType });
       } else {
         finalizeDecision(c, "skipped", "entry-not-staged", { approvalType });
       }
@@ -1390,7 +1512,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
           const staged = await _stageCandidateEntry(candidate, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
           if (staged) {
             console.log(`[${candidate.symbol}] Claude approved: ${claudeReason}`);
-            finalizeDecision(candidate, "opened", null, { approvalType, details: { claudeReason } });
+            finalizeDecision(candidate, stagedOutcome(staged), null, { approvalType, details: { claudeReason } });
           } else {
             finalizeDecision(candidate, "skipped", "entry-not-staged", {
               approvalType, details: { claudeReason }
@@ -1416,7 +1538,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
           const staged = await _stageCandidateEntry(candidate, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
           if (staged) {
             console.log(`[${candidate.symbol}] Claude unavailable, fallback decision: ${claudeReason}`);
-            finalizeDecision(candidate, "opened", null, { approvalType, details: { claudeReason } });
+            finalizeDecision(candidate, stagedOutcome(staged), null, { approvalType, details: { claudeReason } });
           } else {
             finalizeDecision(candidate, "skipped", "entry-not-staged", {
               approvalType, details: { claudeReason }
@@ -1457,7 +1579,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   console.log(`[SCAN] Qualified:${qualified.length} Auto:${autoList.length} Claude:${claudeList.length}`);
   console.log(
     `[SCAN SUMMARY] scored:${scanSummary.candidatesScored}/${scanSummary.batchScanned} ` +
-    `qualified:${scanSummary.candidatesQualified} opened:${scanSummary.openedCount} ` +
+    `qualified:${scanSummary.candidatesQualified} opened:${scanSummary.openedCount} queued:${scanSummary.queuedCount} ` +
     `blocked:${blockedSummary || "none"} | openedBySetup:${openedSummary || "none"}`
   );
 }
@@ -1498,7 +1620,12 @@ async function stageCandidateEntry(candidate, approvalType, state, livePrices, e
     `[${candidate.symbol}] Queued limit entry @$${result.limitPrice} ` +
     `(${improvementText}, ${result.maxCandles} candles)`
   );
-  return true;
+  return "queued";
+}
+
+/** A waiting limit order is not an open trade — it may never fill. */
+function stagedOutcome(staged) {
+  return staged === "queued" ? "queued" : "opened";
 }
 
 function getTimeFilter() {

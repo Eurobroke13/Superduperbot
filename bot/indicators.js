@@ -829,3 +829,27 @@ export function anchoredVWAP(candles, lookback = 50) {
     bearAVWAP: avwapFrom(highestIdx),
   };
 }
+
+/**
+ * Choppiness Index (Dreiss). 100 * log10(sum(TR, n) / (highest - lowest)) / log10(n).
+ * High (>~61.8) = price is going nowhere; low (<~38.2) = it is travelling in one
+ * direction. Direction-agnostic. Returns null when there is not enough data.
+ */
+export function choppinessIndex(highs, lows, closes, period = 14) {
+  const n = closes.length;
+  if (n < period + 1 || period < 2) return null;
+  let trSum = 0;
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let i = n - period; i < n; i++) {
+    trSum += Math.max(
+      highs[i] - lows[i],
+      Math.abs(highs[i] - closes[i - 1]),
+      Math.abs(lows[i] - closes[i - 1])
+    );
+    hi = Math.max(hi, highs[i]);
+    lo = Math.min(lo, lows[i]);
+  }
+  if (!(hi > lo) || !(trSum > 0)) return null;
+  return (100 * Math.log10(trSum / (hi - lo))) / Math.log10(period);
+}

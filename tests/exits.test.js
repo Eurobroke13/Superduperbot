@@ -171,10 +171,12 @@ test("executePartialClose - reduces size/notional and credits cash with PnL", ()
   // closed 50%: size 5, notional 500, pnl = (110-100)*5 = 50
   assert.equal(pos.size, 5);
   assert.equal(pos.notional, 500);
-  assert.equal(state.cash, 5000 + 500 + 50);
+  // exit fee = 5 × 110 × 0.05% = 0.275
+  assert.equal(state.cash, 5000 + 500 + 50 - 0.275);
   assert.equal(state.trades.length, 1);
   assert.equal(state.trades[0].isPartial, true);
-  assert.equal(state.trades[0].pnl, 50);
+  assert.equal(state.trades[0].grossPnl, 50);
+  assert.equal(state.trades[0].pnl, 49.725);
 });
 
 test("executePartialClose - records regime label on the trade", () => {
@@ -183,7 +185,7 @@ test("executePartialClose - records regime label on the trade", () => {
   executePartialClose("TEST-USDT-SWAP", 90, 0.3, "tp1", pos, state, noopDeps);
   // short profit: (100-90)*3 = 30
   assert.equal(state.trades[0].regime, "bear");
-  assert.equal(state.trades[0].pnl, 30);
+  assert.equal(state.trades[0].pnl, 29.865); // 30 − 3×90×0.05%
 });
 
 // ───────────────────────── FULL CLOSE ─────────────────────────
@@ -194,8 +196,8 @@ test("closePosition - books PnL, deletes position, credits cash", () => {
   closePosition("TEST-USDT-SWAP", 120, "take-profit-full", pos, state, null, noopDeps);
   // pnl = (120-100)*10 = 200
   assert.equal(state.trades.length, 1);
-  assert.equal(state.trades[0].pnl, 200);
-  assert.equal(state.cash, 5000 + 1000 + 200);
+  assert.equal(state.trades[0].pnl, 199.4); // 200 − 10×120×0.05%
+  assert.equal(state.cash, 5000 + 1000 + 199.4);
   assert.equal(state.positions["TEST-USDT-SWAP"], undefined);
   assert.equal(state.trades[0].wasLiquidated, false);
 });
@@ -218,8 +220,8 @@ test("closePosition - short profit math is correct", () => {
   const state = { cash: 5000, trades: [], positions: { "TEST-USDT-SWAP": pos }, lastRegime: { label: "bear" }, cooldowns: {} };
   closePosition("TEST-USDT-SWAP", 80, "take-profit-full", pos, state, null, noopDeps);
   // short pnl = (100-80)*10 = 200
-  assert.equal(state.trades[0].pnl, 200);
-  assert.equal(state.cash, 5000 + 1000 + 200);
+  assert.equal(state.trades[0].pnl, 199.6); // 200 − 10×80×0.05%
+  assert.equal(state.cash, 5000 + 1000 + 199.6);
 });
 
 test("closePosition - buffers the trade into _pendingTrades for atomic persist", () => {
@@ -228,7 +230,7 @@ test("closePosition - buffers the trade into _pendingTrades for atomic persist",
   closePosition("TEST-USDT-SWAP", 120, "take-profit-full", pos, state, null, noopDeps);
   assert.ok(Array.isArray(state._pendingTrades));
   assert.equal(state._pendingTrades.length, 1);
-  assert.equal(state._pendingTrades[0].pnl, 200);
+  assert.equal(state._pendingTrades[0].pnl, 199.4);
   // the buffered record is the same one pushed to state.trades
   assert.equal(state._pendingTrades[0], state.trades[0]);
 });

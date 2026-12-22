@@ -13,6 +13,8 @@ import {
   createPendingRetest,
   evaluateRetest
 } from "./overbought-entry-strategies.js";
+import { mrFlags } from "./config.js";
+import { MR_LIMIT_TTL_MS, mrLimitFilled, mrLimitPrice } from "./mean-reversion.js";
 import {
   isOnCooldown,
   pruneExpired
@@ -106,6 +108,10 @@ export function queueEntry(candidate, state, livePrices = {}, config = {}) {
   const currentPrice = Number(livePrices[candidate.symbol] || candidate.price);
   const effectiveScore = candidate.adjustedScore ?? candidate.score;
 
+  if (candidate.setupType === "mean-reversion" && candidate.atrVal > 0) {
+    return queueMrEntry(candidate, state, currentPrice, effectiveScore, signalSet);
+  }
+
   const isOverbought = signalSet.includes("trend-vs-overbought") || signalSet.includes("trend-vs-oversold");
   const forceDecay = policy.forceDecayOnOverbought && isOverbought;
   const wantsLimitHandling = policy.enableLimitEntries || policy.enableDecayingLimits || forceDecay;
@@ -187,6 +193,64 @@ export function queueEntry(candidate, state, livePrices = {}, config = {}) {
     maxCandles: entry.maxCandles,
     adjustments: entry.adjustments
   };
+}
+
+/**
+ * Mean-reversion entries. The stop is defined as a distance from the entry, so it
+ * is re-anchored to the price we actually enter at; the mean target is a price
+ * LEVEL and must not move with the entry.
+ */
+function queueMrEntry(candidate, state, currentPrice, score, signalSet) {
+  const slDist = Math.abs(candidate.price - candidate.sl);
+  const long = candidate.signal === "long";
+  const anchored = (price) => ({
+    ...candidate, price, score, signalSet, sl: long ? price - slDist : price + slDist
+  });
+  if (!mrFlags.limitEntry) {
+    return { action: "enter-market", candidate: anchored(currentPrice), reason: "mr-market" };
+  }
+  const limitPrice = mrLimitPrice(candidate.signal, currentPrice, candidate.atrVal, candidate.mrRange || null);
+  const now = Date.now();
+  state.pendingLimits[candidate.symbol] = {
+    symbol: candidate.symbol,
+    direction: candidate.signal,
+    setupType: "mean-reversion",
+    kind: "mr-edge",
+    limitPrice,
+    marketPriceAtSignal: currentPrice,
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + MR_LIMIT_TTL_MS).toISOString(),
+    status: "pending",
+    candidate: { ...sanitizeCandidate(anchored(limitPrice)), entryType: "limit" }
+  };
+  return {
+    action: "queued-limit",
+    symbol: candidate.symbol,
+    reason: "mr-range-edge",
+    limitPrice,
+    improvement: Math.abs(currentPrice - limitPrice) / currentPrice * 100,
+    maxCandles: MR_LIMIT_TTL_MS / (15 * 60 * 1000)
+  };
+}
+
+/**
+ * Advance one MR limit order. `abort` is a reason to pull it (BTC shock, regime
+ * change). Abort wins over a fill: a limit that fills during a crash is exactly
+ * the fill this is meant to avoid.
+ */
+export function tickMrLimit(state, symbol, { candles, livePrice, abort = null, now = Date.now() }) {
+  const order = state.pendingLimits?.[symbol];
+  if (order?.kind !== "mr-edge") return { action: "none" };
+  const done = (action, extra) => {
+    delete state.pendingLimits[symbol];
+    return { action, pending: order, ...extra };
+  };
+  if (abort) return done("cancel", { reason: abort });
+  if (mrLimitFilled(order, candles, livePrice)) {
+    return done("fill", { candidate: order.candidate, fillPrice: order.limitPrice });
+  }
+  if (now >= new Date(order.expiresAt).getTime()) return done("cancel", { reason: "not-filled-in-time" });
+  return { action: "wait", pending: order };
 }
 
 export function tickEntryPolicy(state, symbol, candle) {
@@ -296,8 +360,11 @@ function normalizeSetupType(setupType) {
   return setupType || "unknown";
 }
 
+// Drops the raw candle arrays: a queued order lives in the database state blob,
+// and 500 candles per order would bloat every save.
 function sanitizeCandidate(candidate) {
-  return JSON.parse(JSON.stringify(candidate));
+  const { _candles1h, _candles15m, _srLevels, ...rest } = candidate;
+  return JSON.parse(JSON.stringify(rest));
 }
 
 function maybeQueueRetestPaper(candidate, state, signalSet) {
