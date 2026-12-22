@@ -134,12 +134,29 @@ test("saveState - strips trades/decisionLog/_pendingTrades from the blob", async
   assert.equal(capturedBlob.cash, 100);
 });
 
-test("buildTradeInsert - produces 26 positional values and a RETURNING clause", () => {
+test("buildTradeInsert - produces 28 positional values and a RETURNING clause", () => {
   const { text, values } = buildTradeInsert(trade(42));
-  assert.equal(values.length, 26);
+  assert.equal(values.length, 28);
   assert.match(text, /INSERT INTO trades/);
   assert.match(text, /RETURNING id/);
-  assert.match(text, /\$26/);
+  assert.match(text, /\$28/);
+});
+
+test("buildTradeInsert - carries mfe_pct / mae_pct, null when absent", () => {
+  const { text, values } = buildTradeInsert({ ...trade(42), mfePct: 3.21, maePct: -0.87 });
+  assert.match(text, /mfe_pct, mae_pct/);
+  assert.equal(values[25], 3.21);
+  assert.equal(values[26], -0.87);
+
+  // A trade closed before this feature shipped has no watermarks at all.
+  const { values: bare } = buildTradeInsert(trade(43));
+  assert.equal(bare[25], null);
+  assert.equal(bare[26], null);
+
+  // 0 is a real value (trade never went favorable) and must not become null.
+  const { values: zero } = buildTradeInsert({ ...trade(44), mfePct: 0, maePct: 0 });
+  assert.equal(zero[25], 0);
+  assert.equal(zero[26], 0);
 });
 
 test("buildTradeInsert - applies sensible defaults for missing fields", () => {

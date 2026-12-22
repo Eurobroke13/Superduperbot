@@ -65,6 +65,10 @@ function pushExecutionEvent(state, event) {
 export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   const { direction, entryPrice } = pos;
   if (!pos.maxFavorable) pos.maxFavorable = entryPrice;
+  // maxAdverse mirrors maxFavorable: the worst price reached while open. Unlike
+  // maxFavorable (which drives the trailing stop) it has no effect on behaviour
+  // — it exists purely so the closed trade can record its excursion.
+  if (!pos.maxAdverse) pos.maxAdverse = entryPrice;
   const entryAtr = pos.atrVal || currentAtr;
 
   if (!pos.tpLevels) {
@@ -102,7 +106,8 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   const partialCloses = [];
 
   if (direction === "long") {
-    pos.maxFavorable = Math.max(pos.maxFavorable, price);
+    pos.maxFavorable = Math.max(pos.maxFavorable, high ?? price);
+    pos.maxAdverse   = Math.min(pos.maxAdverse,   low  ?? price);
 
     if (low <= pos.sl) return { exit: true, reason: "stop-loss", partial: false };
     if (pos.liquidationPrice && low <= pos.liquidationPrice) {
@@ -158,7 +163,8 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
       return { exit: true, reason: "tp3-target", partial: false };
     }
   } else {
-    pos.maxFavorable = Math.min(pos.maxFavorable, price);
+    pos.maxFavorable = Math.min(pos.maxFavorable, low  ?? price);
+    pos.maxAdverse   = Math.max(pos.maxAdverse,   high ?? price);
 
     if (high >= pos.sl) return { exit: true, reason: "stop-loss", partial: false };
     if (pos.liquidationPrice && high >= pos.liquidationPrice) {
@@ -263,7 +269,8 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
     journal: null,
     wasLiquidated: false,
     isPartial: true,
-    partialPct: pct
+    partialPct: pct,
+    ...computeExcursions(pos)
   });
   state.trades[state.trades.length - 1].regime = state.lastRegime?.label || "unknown";
 
@@ -301,6 +308,34 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
   updateDynamicWeights(state);
 }
 
+/**
+ * Maximum favorable / adverse excursion, as a percentage of entry, signed so
+ * that MFE is always >= 0 (how far the trade went your way) and MAE is always
+ * <= 0 (how far it went against you) regardless of direction.
+ *
+ * Why this matters: 87% of live exits were stop-losses, and without excursion
+ * data there is no way to tell a bad ENTRY (price never went your way) from a
+ * bad STOP (price went your way first, then wicked you out). Those two call for
+ * opposite fixes. The watermarks were already tracked in memory for the
+ * trailing stop and then discarded at close — this persists them.
+ */
+function computeExcursions(pos) {
+  const entry = pos.entryPrice;
+  if (!entry || !Number.isFinite(entry)) return { mfePct: null, maePct: null };
+  const fav = Number.isFinite(pos.maxFavorable) ? pos.maxFavorable : entry;
+  const adv = Number.isFinite(pos.maxAdverse)   ? pos.maxAdverse   : entry;
+  const mfePct = pos.direction === "long"
+    ? ((fav - entry) / entry) * 100
+    : ((entry - fav) / entry) * 100;
+  const maePct = pos.direction === "long"
+    ? ((adv - entry) / entry) * 100
+    : ((entry - adv) / entry) * 100;
+  return {
+    mfePct: parseFloat(Math.max(0, mfePct).toFixed(4)),
+    maePct: parseFloat(Math.min(0, maePct).toFixed(4))
+  };
+}
+
 export function closePosition(symbol, price, reason, pos, state, journal, deps = {}) {
   const { updateCoinHistory = () => {}, updateDynamicWeights = () => {}, updateRegimeStats = () => {} } = deps;
 
@@ -336,7 +371,8 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
     atrVal: pos.atrVal,
     riskReward: pos.riskReward,
     journal: journal || null,
-    wasLiquidated: rawPnl <= -pos.notional
+    wasLiquidated: rawPnl <= -pos.notional,
+    ...computeExcursions(pos)
   });
   state.trades[state.trades.length - 1].regime = state.lastRegime?.label || "unknown";
 
