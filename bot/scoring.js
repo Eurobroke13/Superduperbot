@@ -935,11 +935,19 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
         regime?.label === "bull" && h4Trend === "bullish" && trap === "none" && isTrending &&
         (Math.abs(price - vwapVal) / price < 0.005 || (!ribbon.priceAboveAll && ribbon.bullishAligned)) &&
         (rsiTurningUp || stochResult.crossUp || vwapBounce);
+      // ORDER MATTERS. `trap !== "none"` used to sit third, ahead of trend and
+      // mean-reversion, so any trap reading short-circuited the whole
+      // classification — a cleanly trending coin with an incidental level-poke
+      // became `liquidity-trap`, then needed a confirmed sweep it didn't have,
+      // and was hard-zeroed. Combined with the over-firing detector (see
+      // detectLiquidityTrap in indicators.js) this made 78.9% of all live
+      // candidates LT. A strong trend is now classified as a trend first; the
+      // trap label only claims candidates that aren't better explained.
       if (isBullPullback)                           return "bull-pullback";
       if (ribbon.wasCompressed && ribbon.expanding) return "breakout";
+      if (isStrongTrend)                            return "trend";
       if (trap !== "none")                          return "liquidity-trap";
       if (!isTrending)                              return "mean-reversion";
-      if (isStrongTrend)                            return "trend";
       if (isTrending)                               return "momentum";
       return "unknown";
     }

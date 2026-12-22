@@ -301,16 +301,86 @@ export function applyLunarAdjustments(candidate, lunar, weights = {}) {
  * Returns "bull" | "bear" | "sideways".
  * Caller must pass the ema function to avoid a dynamic import here.
  */
-export function compute4hBias(candles4h, { ema: emaFn } = {}) {
+export function compute4hBias(candles4h, { ema: emaFn, separationPct = 0 } = {}) {
   if (!candles4h || candles4h.length < 20) return "sideways";
   if (!emaFn) throw new Error("compute4hBias: pass ema function as second arg");
   const c4 = candles4h.map(c => c.close);
   const n4 = c4.length;
   const e20 = emaFn(c4, 20);
   const e50 = emaFn(c4, 50);
-  const last3Bullish = [n4 - 1, n4 - 2, n4 - 3].every(i => e20[i] > e50[i]);
-  const last3Bearish = [n4 - 1, n4 - 2, n4 - 3].every(i => e20[i] < e50[i]);
+  // separationPct demands the EMAs be meaningfully apart, not merely crossed.
+  // On the 1H series EMA20 and EMA50 sit almost on top of each other in chop
+  // and cross back and forth all day; a bare `>` comparison there turned the
+  // 1H into a coin-flip that flipped the whole regime label several times a
+  // day (see buildRegimeConsensus). 4H callers keep the original behaviour by
+  // leaving separationPct at 0.
+  const apart = (i) => {
+    if (!separationPct) return true;
+    const mid = (e20[i] + e50[i]) / 2;
+    return mid > 0 && Math.abs(e20[i] - e50[i]) / mid >= separationPct;
+  };
+  const idx = [n4 - 1, n4 - 2, n4 - 3];
+  const last3Bullish = idx.every(i => e20[i] > e50[i] && apart(i));
+  const last3Bearish = idx.every(i => e20[i] < e50[i] && apart(i));
   return last3Bullish ? "bull" : last3Bearish ? "bear" : "sideways";
+}
+
+/**
+ * Hysteresis for the regime label.
+ *
+ * The consensus vote (buildRegimeConsensus) is recomputed every 15 minutes and
+ * was committed immediately, with no dwell time or confirmation. Because the
+ * 1H vote is the swing vote whenever daily and 4H disagree, the label flipped
+ * 3-4 times a day — each flip firing a Telegram alert AND ratcheting open
+ * positions to breakeven (runner.js), which strangles winners.
+ *
+ * A proposed label must now hold for `confirmations` consecutive refreshes AND
+ * the previous committed change must be at least `minDwellMs` old.
+ *
+ * Pure: returns the decision plus the tracking fields to persist. Does not
+ * mutate its inputs.
+ *
+ * @param {string} proposed      label the consensus vote produced this run
+ * @param {object} lastRegime    state.lastRegime (may be undefined on first run)
+ * @param {object} opts          { confirmations, minDwellMs, now }
+ * @returns {{label: string, committed: boolean, pendingLabel: string|null,
+ *            pendingCount: number, committedAt: string}}
+ */
+export function applyRegimeHysteresis(proposed, lastRegime, {
+  confirmations = 2,
+  minDwellMs = 4 * 60 * 60 * 1000,
+  now = Date.now()
+} = {}) {
+  const current = lastRegime?.label;
+  const committedAt = lastRegime?.labelCommittedAt || null;
+
+  // First ever regime: nothing to debounce against.
+  if (!current) {
+    return { label: proposed, committed: true, pendingLabel: null, pendingCount: 0,
+             committedAt: new Date(now).toISOString() };
+  }
+
+  // Vote agrees with the live label — clear any pending change.
+  if (proposed === current) {
+    return { label: current, committed: false, pendingLabel: null, pendingCount: 0,
+             committedAt: committedAt || new Date(now).toISOString() };
+  }
+
+  // A different label is being proposed. Count consecutive agreement.
+  const samePending = lastRegime?.pendingLabel === proposed;
+  const pendingCount = (samePending ? (lastRegime?.pendingCount || 0) : 0) + 1;
+
+  const dwellOk = !committedAt ||
+    (now - new Date(committedAt).getTime()) >= minDwellMs;
+
+  if (pendingCount >= confirmations && dwellOk) {
+    return { label: proposed, committed: true, pendingLabel: null, pendingCount: 0,
+             committedAt: new Date(now).toISOString() };
+  }
+
+  // Hold the current label; remember what is trying to take over.
+  return { label: current, committed: false, pendingLabel: proposed, pendingCount,
+           committedAt };
 }
 
 /**

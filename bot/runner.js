@@ -83,6 +83,7 @@ import {
   applyMrGate,
   applySyncFilters,
   buildTopUnqualified,
+  applyRegimeHysteresis,
   buildRegimeConsensus,
   checkMidRunDrawdown,
   claudeSpendMode,
@@ -121,6 +122,13 @@ export {
 
 const DECISION_LOG_LIMIT = 150;
 const FAST_SCAN = process.env.FAST_SCAN_MODE === "true";
+// Regime hysteresis — see applyRegimeHysteresis in runner-utils.js.
+const REGIME_CONFIRMATIONS = Number(process.env.REGIME_CONFIRMATIONS || 2);
+const REGIME_MIN_DWELL_MS = Number(process.env.REGIME_MIN_DWELL_MINUTES || 240) * 60 * 1000;
+// Minimum EMA20/EMA50 separation (as a fraction of their midpoint) for the 1H
+// vote to call a direction at all. 0.0015 = 0.15%.
+const REGIME_H1_SEPARATION_PCT = Number(process.env.REGIME_H1_SEPARATION_PCT || 0.0015);
+
 const CLAUDE_SETUP_COOLDOWN_MS = 20 * 60 * 1000;
 const CLAUDE_SETUP_MAX_AGE_MS = 45 * 60 * 1000;
 const CLAUDE_CACHE_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -574,7 +582,12 @@ async function phaseRegimeAndExits(env, state, deps) {
     ]);
 
     const h4Bias = btc4h && btc4h.length >= 20 ? compute4hBias(btc4h, { ema }) : "sideways";
-    const h1Bias = btc1h && btc1h.length >= 20 ? compute4hBias(btc1h, { ema }) : "sideways";
+    // The 1H vote needs the EMAs meaningfully apart, or it flips on noise and
+    // drags the whole label with it (it is the swing vote whenever daily and
+    // 4H disagree). REGIME_H1_SEPARATION_PCT is the knob.
+    const h1Bias = btc1h && btc1h.length >= 20
+      ? compute4hBias(btc1h, { ema, separationPct: REGIME_H1_SEPARATION_PCT })
+      : "sideways";
 
     regime.h4Bias = h4Bias;
     regime.h1Bias = h1Bias;
@@ -588,6 +601,28 @@ async function phaseRegimeAndExits(env, state, deps) {
       console.log(`[REGIME] Consensus confirmed: ${regime.label} (${consensus.consensus})`);
     }
     regime.consensusVotes = consensus.votes;
+
+    // ── Hysteresis ───────────────────────────────────────────────────────────
+    // Committing every consensus flip immediately made the label change 3-4x a
+    // day, spamming Telegram and repeatedly ratcheting open positions to
+    // breakeven. Require consecutive agreement plus a minimum dwell.
+    const hyst = applyRegimeHysteresis(regime.label, state.lastRegime, {
+      confirmations: REGIME_CONFIRMATIONS,
+      minDwellMs: REGIME_MIN_DWELL_MS
+    });
+    if (!hyst.committed && hyst.label !== regime.label) {
+      console.log(
+        `[REGIME] Change to '${regime.label}' pending ` +
+        `(${hyst.pendingCount}/${REGIME_CONFIRMATIONS} confirmations, ` +
+        `min dwell ${Math.round(REGIME_MIN_DWELL_MS / 60000)}m) — holding '${hyst.label}'`
+      );
+    } else if (hyst.committed && hyst.label !== state.lastRegime?.label) {
+      console.log(`[REGIME] Committed change → ${hyst.label}`);
+    }
+    regime.label = hyst.label;
+    regime.pendingLabel = hyst.pendingLabel;
+    regime.pendingCount = hyst.pendingCount;
+    regime.labelCommittedAt = hyst.committedAt;
   } catch (err) {
     console.warn("[REGIME] Consensus check failed:", err.message);
   }
@@ -1225,9 +1260,16 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     if (!topSignalSet.has(candidate.symbol)) {
       finalizeDecision(candidate, "rejected", "below-top-cutoff");
     } else if (!qualifiedSet.has(candidate.symbol)) {
-      finalizeDecision(candidate, "rejected", "below-threshold", {
-        details: { threshold: roundValue(entryThreshold, 3) }
-      });
+      // The liquidity-trap sweep gate sets score = 0, so those candidates land
+      // here and used to be logged as "below-threshold" — which hid the real
+      // cause. Over 356,764 live decisions, 152,922 (43% of everything) were
+      // sweep-gate zeros masquerading as score failures. Report the real reason.
+      finalizeDecision(
+        candidate,
+        "rejected",
+        candidate._sweepBlocked ? "no-confirmed-sweep" : "below-threshold",
+        { details: { threshold: roundValue(entryThreshold, 3) } }
+      );
     } else if (!consideredSet.has(candidate.symbol)) {
       finalizeDecision(candidate, "skipped", "max-positions");
     }
@@ -1240,7 +1282,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
       const approvalType = cachedApproved ? "claude-cached" : "auto-fast";
       if (canOpen) {
         const staged = await _stageCandidateEntry(c, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
-        if (!staged) {
+        if (staged) {
+          finalizeDecision(c, "opened", null, { approvalType });
+        } else {
           finalizeDecision(c, "skipped", "entry-not-staged", { approvalType });
         }
       } else {
@@ -1273,7 +1317,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     const approvalType = c.approvalType || "auto";
     if (approvalType === "claude-cached" || autoApproveFn(c, regime)) {
       const staged = await _stageCandidateEntry(c, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
-      if (!staged) {
+      if (staged) {
+        finalizeDecision(c, "opened", null, { approvalType });
+      } else {
         finalizeDecision(c, "skipped", "entry-not-staged", { approvalType });
       }
     } else {
@@ -1344,6 +1390,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
           const staged = await _stageCandidateEntry(candidate, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
           if (staged) {
             console.log(`[${candidate.symbol}] Claude approved: ${claudeReason}`);
+            finalizeDecision(candidate, "opened", null, { approvalType, details: { claudeReason } });
           } else {
             finalizeDecision(candidate, "skipped", "entry-not-staged", {
               approvalType, details: { claudeReason }
@@ -1369,6 +1416,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
           const staged = await _stageCandidateEntry(candidate, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
           if (staged) {
             console.log(`[${candidate.symbol}] Claude unavailable, fallback decision: ${claudeReason}`);
+            finalizeDecision(candidate, "opened", null, { approvalType, details: { claudeReason } });
           } else {
             finalizeDecision(candidate, "skipped", "entry-not-staged", {
               approvalType, details: { claudeReason }
