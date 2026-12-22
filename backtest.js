@@ -30,11 +30,12 @@ import {
 } from "./bot/scoring.js";
 import {
   API_BASE, CLAUDE_THRESHOLD, ENTRY_THRESHOLD, MAX_POSITIONS,
-  MAX_POSITION_SHARE, RISK_PCT, PAPER_CASH
+  MAX_POSITION_SHARE, RISK_PCT, PAPER_CASH, mrFlags
 } from "./bot/config.js";
 import { checkMinRR } from "./bot/risk-gates.js";
 import { detectRegime } from "./bot/regime.js";
 import { applyRoundTripFriction, FRICTION_CONFIG } from "./bot/friction.js";
+import { analyzeRange, buildMrPlan, checkCoinRange, checkMrPlanExit } from "./bot/mean-reversion.js";
 import { isConfirmedSweep } from "./bot/sweep-confirmation.js";
 import {
   checkEarlyReversalTighten,
@@ -348,11 +349,53 @@ export function scoreFromCandles(symbol, candles1h, candles4h, regimeLabel) {
 // =============================================================================
 // POSITION SIMULATION — bar-by-bar SL/TP/tranche/partial logic
 // =============================================================================
+// First-fill share: MR goes in all at once live, everything else scales in.
+const firstFillPct = (c) => (c.setupType === "mean-reversion" && mrFlags.singleEntry ? 1 : 0.40);
+
+/** Attach the live MR range check + exit plan. Returns false when the coin is not ranging. */
+function prepareMr(candidate, window1h) {
+  if (candidate.setupType !== "mean-reversion") return true;
+  const range = analyzeRange(candidate._candles1h || window1h);
+  if (mrFlags.rangeCheck && !checkCoinRange(range).ok) return false;
+  if (mrFlags.meanTp) candidate.mrPlan = buildMrPlan(candidate, range);
+  return true;
+}
+
+/** MR exits run through the SAME function as live (bot/mean-reversion.js). */
+export function simulateMrPlan(pos, futureCandles) {
+  const p = { ...pos, mrPlan: { ...pos.mrPlan } };
+  const dir = p.direction === "long" ? 1 : -1;
+  const events = [];
+  let booked = 0;
+  let left = 1;
+  const pnlAt = (price, pct) => (price - p.entryPrice) * dir * p.size * pct;
+  for (let i = 0; i < futureCandles.length; i++) {
+    const { high, low, close } = futureCandles[i];
+    const stop = p.sl;
+    const res = checkMrPlanExit(p, close, high, low, i + 1, FRICTION_CONFIG.takerFeePct * 2);
+    if (res.exit) {
+      // An hourly close is not where a stop would have filled; use the stop itself.
+      const exit = res.reason === "stop-loss" ? stop : res.fillPrice;
+      return { exit, exitReason: res.reason === "stop-loss" ? "sl" : res.reason, pnl: booked + pnlAt(exit, left), barsHeld: i + 1, events };
+    }
+    for (const pc of res.partialCloses || []) {
+      const pnl = pnlAt(pc.fillPrice, pc.pct);
+      booked += pnl;
+      left -= pc.pct;
+      events.push({ i, type: "tp-mean", price: pc.fillPrice, pnl });
+    }
+  }
+  const exit = futureCandles[futureCandles.length - 1].close;
+  return { exit, exitReason: "end-of-data", pnl: booked + pnlAt(exit, left), barsHeld: futureCandles.length, events };
+}
+
 function simulatePosition(pos, futureCandles) {
+  if (pos.mrPlan) return simulateMrPlan(pos, futureCandles);
   let { entryPrice, direction, sl, tp, atrVal, size, notional } = pos;
   const setupType = pos.setupType || "unknown";
   let tp1Hit = false, tp2Hit = false;
   let t2Filled = false, t3Filled = false;
+  const scalesIn = firstFillPct({ setupType }) < 1;
   let partialPnl = 0;
   let maxFavorable = entryPrice; // track best price reached
   const events = [];
@@ -377,7 +420,7 @@ function simulatePosition(pos, futureCandles) {
       : Math.min(maxFavorable, low);
 
     // ── Tranche 2: +35% position at +0.5 ATR ──────────────────────────────
-    if (!t2Filled && (direction === "long" ? high >= t2Trig : low <= t2Trig)) {
+    if (scalesIn && !t2Filled && (direction === "long" ? high >= t2Trig : low <= t2Trig)) {
       t2Filled = true;
       size    += size * 0.875; // 40% → 75%
       notional = size * entryPrice;
@@ -567,14 +610,16 @@ async function backtestSymbol(symbol, candles1h, candles4h, btcDaily, cap) {
       continue;
     }
 
-    // Position sizing — risk 3% of starting capital, 40% first tranche
+    if (!prepareMr(candidate, window1h)) { bar += 1; continue; }
+
+    // Position sizing — risk 3% of starting capital, 40% first tranche (MR: all)
     const { price, sl, tp, atrVal, riskReward } = candidate;
     const slDist  = Math.abs(price - sl);
     if (slDist === 0 || !checkMinRR(candidate).allowed) { bar += 1; continue; }
 
     const riskAmount = PAPER_CASH * RISK_PCT;
     const fullSize   = riskAmount / slDist;
-    const tranche1   = fullSize * 0.40;
+    const tranche1   = fullSize * firstFillPct(candidate);
     const notional   = tranche1 * price;
 
     // Score-based position sizing: 5-7 gets 25% more, 7+ gets 25% less
@@ -585,7 +630,7 @@ async function backtestSymbol(symbol, candles1h, candles4h, btcDaily, cap) {
     const pos = {
       symbol, direction: candidate.signal, entryPrice: price,
       size: adjTranche1, notional: adjTranche1 * price, sl, tp, atrVal,
-      setupType: candidate.setupType
+      setupType: candidate.setupType, mrPlan: candidate.mrPlan
     };
 
     const futureCandles = candles1h.slice(bar + 1, bar + 170);
@@ -890,6 +935,8 @@ async function backtestPortfolio(map1h, map4h, fundingMap, btcDaily) {
       // Fix 3: min R:R gate (0.8, matching live bot — replaces the old hardcoded 1.2)
       if (!checkMinRR(candidate).allowed) continue;
 
+      if (!prepareMr(candidate, window1h)) continue;
+
       const { price, sl, tp, atrVal, riskReward } = candidate;
       const slDist = Math.abs(price - sl);
       if (slDist === 0) continue;
@@ -915,17 +962,18 @@ async function backtestPortfolio(map1h, map4h, fundingMap, btcDaily) {
       const pScoreSizeMult = candidate.score >= 5 && candidate.score <= 7 ? 1.25
         : candidate.score > 7 ? 0.75 : 1.0;
       const pSizeMult = pScoreSizeMult * (candidate.positionSizeMultiplier || 1.0);
-      const tranche1Size = (reservedNotional / price) * 0.40 * pSizeMult;
+      const tranche1Size = (reservedNotional / price) * firstFillPct(candidate) * pSizeMult;
       const pos = {
         symbol: sym,
         direction: candidate.signal,
         entryPrice: price,
         size: tranche1Size,
-        notional: reservedNotional * 0.40 * pSizeMult,
+        notional: reservedNotional * firstFillPct(candidate) * pSizeMult,
         sl,
         tp,
         atrVal,
-        setupType: candidate.setupType
+        setupType: candidate.setupType,
+        mrPlan: candidate.mrPlan
       };
 
       const futureCandles = c1h.slice(idx1h + 1, idx1h + 170);

@@ -1,5 +1,7 @@
 import { ATR_SL_MULT } from "./config.js";
 import { registerExit, registerOverboughtExit } from "./cooldown.js";
+import { FRICTION_CONFIG, tradingFee } from "./friction.js";
+import { checkMrPlanExit } from "./mean-reversion.js";
 
 /**
  * Buffer a closed trade for atomic persistence. saveState() flushes
@@ -62,13 +64,47 @@ function pushExecutionEvent(state, event) {
   }
 }
 
+/**
+ * Best and worst price seen while open, for the closed-trade record ONLY.
+ * Deliberately separate from pos.maxFavorable, which drives the trailing stop:
+ * PR #76 shared one field for both and thereby changed the trailing stop.
+ */
+function trackExcursions(pos, price, high, low) {
+  const hi = Math.max(high ?? price, price);
+  const lo = Math.min(low ?? price, price);
+  const long = pos.direction === "long";
+  const fav = pos.mfePrice ?? pos.entryPrice;
+  const adv = pos.maePrice ?? pos.entryPrice;
+  pos.mfePrice = long ? Math.max(fav, hi) : Math.min(fav, lo);
+  pos.maePrice = long ? Math.min(adv, lo) : Math.max(adv, hi);
+}
+
+/**
+ * High/low of the current bar, limited to prices that can have happened while
+ * the position (at its current size and stop) existed. A 15m bar that opened
+ * before the entry, the latest add or a stop move may hold an older wick; using it stopped
+ * trades out seconds after they opened.
+ */
+export function barExtremesSinceEntry(pos, bar, price) {
+  const since = Math.max(
+    new Date(pos.openedAt).getTime() || 0,
+    pos.lastAddAt ? new Date(pos.lastAddAt).getTime() : 0,
+    pos.stopMovedAt ? new Date(pos.stopMovedAt).getTime() : 0
+  );
+  if (Number.isFinite(bar.time) && bar.time < since) return { high: price, low: price };
+  return { high: bar.high, low: bar.low };
+}
+
 export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   const { direction, entryPrice } = pos;
   if (!pos.maxFavorable) pos.maxFavorable = entryPrice;
-  // maxAdverse mirrors maxFavorable: the worst price reached while open. Unlike
-  // maxFavorable (which drives the trailing stop) it has no effect on behaviour
-  // — it exists purely so the closed trade can record its excursion.
-  if (!pos.maxAdverse) pos.maxAdverse = entryPrice;
+  trackExcursions(pos, price, high, low);
+
+  if (pos.mrPlan) {
+    const hours = (Date.now() - new Date(pos.openedAt).getTime()) / 3600000;
+    return checkMrPlanExit(pos, price, high, low, hours, FRICTION_CONFIG.takerFeePct * 2);
+  }
+
   const entryAtr = pos.atrVal || currentAtr;
 
   if (!pos.tpLevels) {
@@ -106,8 +142,7 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   const partialCloses = [];
 
   if (direction === "long") {
-    pos.maxFavorable = Math.max(pos.maxFavorable, high ?? price);
-    pos.maxAdverse   = Math.min(pos.maxAdverse,   low  ?? price);
+    pos.maxFavorable = Math.max(pos.maxFavorable, price);
 
     if (low <= pos.sl) return { exit: true, reason: "stop-loss", partial: false };
     if (pos.liquidationPrice && low <= pos.liquidationPrice) {
@@ -163,8 +198,7 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
       return { exit: true, reason: "tp3-target", partial: false };
     }
   } else {
-    pos.maxFavorable = Math.min(pos.maxFavorable, low  ?? price);
-    pos.maxAdverse   = Math.max(pos.maxAdverse,   high ?? price);
+    pos.maxFavorable = Math.min(pos.maxFavorable, price);
 
     if (high >= pos.sl) return { exit: true, reason: "stop-loss", partial: false };
     if (pos.liquidationPrice && high >= pos.liquidationPrice) {
@@ -236,11 +270,13 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
   const rawPnl = pos.direction === "long"
     ? (price - pos.entryPrice) * closeSize
     : (pos.entryPrice - price) * closeSize;
-  const clampPnl = Math.max(rawPnl, -closeNotional);
+  const grossPnl = Math.max(rawPnl, -closeNotional);
+  const { exitFee, entryFee, netPnl: clampPnl } =
+    settleFees(pos, closeSize, price, grossPnl, closeNotional, pct, deps.liquidity);
   const pnlPct = closeNotional > 0 ? (clampPnl / closeNotional) * 100 : 0;
   const holdHours = (Date.now() - new Date(pos.openedAt).getTime()) / 3600000;
 
-  state.cash += closeNotional + clampPnl;
+  state.cash += closeNotional + grossPnl - exitFee;
 
   pos.size -= closeSize;
   pos.notional -= closeNotional;
@@ -254,7 +290,9 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
     size: closeSize,
     leverage: pos.leverage,
     notional: closeNotional,
-    pnl: parseFloat(clampPnl.toFixed(6)),
+    pnl: parseFloat(clampPnl.toFixed(6)),        // NET of fees
+    grossPnl: parseFloat(grossPnl.toFixed(6)),
+    fees: parseFloat((entryFee + exitFee).toFixed(6)),
     pnlPct: parseFloat(pnlPct.toFixed(2)),
     reason: `partial-${reason}`,
     openedAt: pos.openedAt,
@@ -286,7 +324,7 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
 
   console.log(
     `📊 [${symbol}] PARTIAL CLOSE ${(pct * 100).toFixed(0)}% @$${price.toFixed(6)} | ` +
-    `PnL:$${clampPnl.toFixed(2)} (${pnlPct.toFixed(1)}%) | ${reason} | Remaining:$${pos.notional.toFixed(2)}`
+    `PnL:$${clampPnl.toFixed(2)} (${pnlPct.toFixed(1)}%) after $${(entryFee + exitFee).toFixed(2)} fees | ${reason} | Remaining:$${pos.notional.toFixed(2)}`
   );
   pushExecutionEvent(state, {
     type: "partial-close",
@@ -298,6 +336,7 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
     remainingNotional: roundValue(pos.notional, 2),
     remainingSize: roundValue(pos.size),
     pnl: roundValue(clampPnl),
+    fees: roundValue(entryFee + exitFee, 4),
     pnlPct: roundValue(pnlPct, 2),
     reason,
     setupType: pos.setupType || "unknown",
@@ -306,6 +345,20 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
     cashAfter: roundValue(state.cash, 2)
   });
   updateDynamicWeights(state);
+  return tradeRecord;
+}
+
+/**
+ * Entry fees left cash when the position was opened, so only the exit fee moves
+ * cash here — but the trade's own PnL must carry both, or every trade would look
+ * better than what it did to the balance.
+ */
+function settleFees(pos, closeSize, price, grossPnl, closeNotional, pct, liquidity) {
+  const entryFee = (pos.entryFees || 0) * pct;
+  pos.entryFees = (pos.entryFees || 0) - entryFee;
+  // A liquidated position has no margin left to pay an exit fee from.
+  const exitFee = Math.min(tradingFee(closeSize, price, liquidity), closeNotional + grossPnl);
+  return { entryFee, exitFee, netPnl: grossPnl - entryFee - exitFee };
 }
 
 /**
@@ -316,14 +369,13 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
  * Why this matters: 87% of live exits were stop-losses, and without excursion
  * data there is no way to tell a bad ENTRY (price never went your way) from a
  * bad STOP (price went your way first, then wicked you out). Those two call for
- * opposite fixes. The watermarks were already tracked in memory for the
- * trailing stop and then discarded at close — this persists them.
+ * opposite fixes.
  */
 function computeExcursions(pos) {
   const entry = pos.entryPrice;
   if (!entry || !Number.isFinite(entry)) return { mfePct: null, maePct: null };
-  const fav = Number.isFinite(pos.maxFavorable) ? pos.maxFavorable : entry;
-  const adv = Number.isFinite(pos.maxAdverse)   ? pos.maxAdverse   : entry;
+  const fav = Number.isFinite(pos.mfePrice) ? pos.mfePrice : entry;
+  const adv = Number.isFinite(pos.maePrice) ? pos.maePrice : entry;
   const mfePct = pos.direction === "long"
     ? ((fav - entry) / entry) * 100
     : ((entry - fav) / entry) * 100;
@@ -342,11 +394,13 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
   const rawPnl = pos.direction === "long"
     ? (price - pos.entryPrice) * pos.size
     : (pos.entryPrice - price) * pos.size;
-  const clampPnl = Math.max(rawPnl, -pos.notional);
+  const grossPnl = Math.max(rawPnl, -pos.notional);
+  const { exitFee, entryFee, netPnl: clampPnl } =
+    settleFees(pos, pos.size, price, grossPnl, pos.notional, 1, deps.liquidity);
   const pnlPct = pos.notional > 0 ? (clampPnl / pos.notional) * 100 : 0;
   const holdHours = (Date.now() - new Date(pos.openedAt).getTime()) / 3600000;
 
-  state.cash += pos.notional + clampPnl;
+  state.cash += pos.notional + grossPnl - exitFee;
 
   state.trades.push({
     symbol,
@@ -356,7 +410,9 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
     size: pos.size,
     leverage: pos.leverage,
     notional: pos.notional,
-    pnl: parseFloat(clampPnl.toFixed(6)),
+    pnl: parseFloat(clampPnl.toFixed(6)),        // NET of fees
+    grossPnl: parseFloat(grossPnl.toFixed(6)),
+    fees: parseFloat((entryFee + exitFee).toFixed(6)),
     pnlPct: parseFloat(pnlPct.toFixed(2)),
     reason,
     openedAt: pos.openedAt,
@@ -405,7 +461,7 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
   const icon = clampPnl >= 0 ? "✅" : "❌";
   console.log(
     `${icon} [${symbol}] CLOSE ${pos.direction.toUpperCase()} @$${price.toFixed(6)} | ` +
-    `PnL:$${clampPnl.toFixed(2)} (${pnlPct.toFixed(1)}%) | ${reason}` +
+    `PnL:$${clampPnl.toFixed(2)} (${pnlPct.toFixed(1)}%) after $${(entryFee + exitFee).toFixed(2)} fees | ${reason}` +
     `${rawPnl <= -pos.notional ? " ⚠LIQUIDATED" : ""}`
   );
   pushExecutionEvent(state, {
@@ -418,6 +474,7 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
     leverage: pos.leverage,
     notional: roundValue(pos.notional, 2),
     pnl: roundValue(clampPnl),
+    fees: roundValue(entryFee + exitFee, 4),
     pnlPct: roundValue(pnlPct, 2),
     holdHours: roundValue(holdHours, 2),
     reason,
@@ -428,4 +485,5 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
     wasLiquidated: rawPnl <= -pos.notional,
     cashAfter: roundValue(state.cash, 2)
   });
+  return tradeRecord;
 }

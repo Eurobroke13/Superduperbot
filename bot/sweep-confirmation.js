@@ -180,6 +180,7 @@ function checkBullTrapSweep(recent, resistances, avgVolume, atrVal) {
  * @returns {boolean} true if another entry is allowed
  */
 export function canOpenMoreTraps(scanSummary, maxPerCycle = 2) {
-  const opened = scanSummary.openedBySetup?.["liquidity-trap"] || 0;
+  const opened = (scanSummary.openedBySetup?.["liquidity-trap"] || 0) +
+    (scanSummary.queuedBySetup?.["liquidity-trap"] || 0);
   return opened < maxPerCycle;
 }

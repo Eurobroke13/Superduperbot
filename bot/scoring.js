@@ -3,6 +3,7 @@ import {
   ATR_TP_MULT,
   CANDLE_LIMIT,
   MR_MIN_STOP_DISTANCE_PCT,
+  MR_SL_ATR_MULT,
   REGIME_SIGNAL_MULTIPLIERS,
 } from "./config.js";
 import { fetchCandles } from "./market-data.js";
@@ -1003,6 +1004,7 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
           supports, resistances, adxResult, atrVal,
           obvDiv: obvDiv.type, volConfirm, regime
         });
+        if (mrResult && mrStopTooTight(atrPct)) { _trackNull("mr-stop-too-tight"); return null; }
         if (mrResult) {
           return {
             symbol, direction: mrResult.signal, ema21: ema21Val,
@@ -1072,12 +1074,8 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
       if (!isSidewaysRegime) { _trackNull("mr-not-sideways"); return "bail"; }
       // Stop-distance floor: a fade needs the stop beyond ordinary noise, or it
       // gets wicked out before price reverts (the RLS failure mode: a 2×ATR stop
-      // at only −0.33% on ultra-compressed tape). Mirrors the ATR-based stop the
-      // bot places (ATR_SL_MULT × ATR/price); skip when it would be too tight.
-      const mrProjectedStopPct = ATR_SL_MULT * atrPct;
-      if (Number.isFinite(mrProjectedStopPct) && mrProjectedStopPct < MR_MIN_STOP_DISTANCE_PCT) {
-        _trackNull("mr-stop-too-tight"); return "bail";
-      }
+      // at only −0.33% on ultra-compressed tape).
+      if (mrStopTooTight(atrPct)) { _trackNull("mr-stop-too-tight"); return "bail"; }
       if (!hasLocationEdge || !hasExtreme) { _trackNull("mr-no-edge"); return "bail"; }
       if (hasReason(reasons, "transition-market") || h4AlignedAgainstMr) { _trackNull("mr-transition"); return "bail"; }
       if (!volumeDeclining && !bandwidthContracting) {
@@ -1187,6 +1185,7 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
           supports, resistances, adxResult, atrVal,
           obvDiv: obvDiv.type, volConfirm, regime
         });
+        if (mrResult && mrStopTooTight(atrPct)) { _trackNull("mr-stop-too-tight"); return null; }
         if (mrResult) {
           return {
             symbol, direction: mrResult.signal, ema21: ema21Val,
@@ -1265,6 +1264,12 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
   }
 }
 
+
+/** True when the stop an MR trade will really use sits inside ordinary noise. */
+export function mrStopTooTight(atrPct) {
+  const stopPct = MR_SL_ATR_MULT * atrPct;
+  return Number.isFinite(stopPct) && stopPct < MR_MIN_STOP_DISTANCE_PCT;
+}
 
 export function autoApproveSignal(candidate) {
   const {
@@ -1492,7 +1497,7 @@ export function calculateStructuredSLTP(signal, price, atrVal, highs, lows, clos
       );
       tp = meanTarget - atrVal * 0.1;
       if (tp <= price) tp = price + atrVal * 1.2;
-      sl = price - atrVal * 1.2;
+      sl = price - atrVal * MR_SL_ATR_MULT;
       tpType = "mean-reversion-target";
       slType = "mean-reversion-atr-1.2";
     } else {
@@ -1502,7 +1507,7 @@ export function calculateStructuredSLTP(signal, price, atrVal, highs, lows, clos
       );
       tp = meanTarget + atrVal * 0.1;
       if (tp >= price) tp = price - atrVal * 1.2;
-      sl = price + atrVal * 1.2;
+      sl = price + atrVal * MR_SL_ATR_MULT;
       tpType = "mean-reversion-target";
       slType = "mean-reversion-atr-1.2";
     }

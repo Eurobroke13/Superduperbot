@@ -149,7 +149,7 @@ Live post-mortem (RLS-USDT-SWAP, 2026-06-19): an MR long opened @ $0.002400 and 
 - *Negative-Kelly hard-skip* is too blunt: `computeKellySizing` (`stats.js`) is **setup-wide** (one number for all MR, currently negative from the edge-collapse) and clamped to `[0.5, 1.5]` — gating on it would block **essentially all** MR entries → back to the zero-trades problem. Kelly stays a *size* dial, which is its correct role.
 - *Quote-volume gate* — rejected: the metric doesn't separate the bad trade (RLS, $272M) from the good one (ATOM, $1.68M).
 
-**The gate** (`scoring.js` → `applyMRGates`, `MR_MIN_STOP_DISTANCE_PCT = 0.008` in `config.js`): compute the projected MR stop distance `ATR_SL_MULT × atrPct` (mirrors the ATR-based stop the bot places — RLS = 2.0 × 0.165% = 0.33%); if it's below **0.8% of entry**, bail with `mr-stop-too-tight`. Liquidity-agnostic, so it catches RLS without touching ATOM. Non-MR setups are unaffected. (`atrPct` is already computed in `computeIndicatorContext` and destructured into `scoreFromData` — **no extra plumbing and no `state` mutation**, so the main bot and the fast-scan runner apply it identically.) Tunable: raise to demand more room (skips more compressed-tape MR), lower to allow tighter stops. **Watch after deploy:** `mr-stop-too-tight` rejections should appear for ultra-compressed coins in scan-null logs while normally-volatile MR setups still pass.
+**The gate** (`scoring.js` → `applyMRGates`, `MR_MIN_STOP_DISTANCE_PCT = 0.008` in `config.js`): *(Dec 2026: now uses `MR_SL_ATR_MULT` = 1.2, see the Sideways Overhaul section)* compute the projected MR stop distance `ATR_SL_MULT × atrPct` (mirrors the ATR-based stop the bot places — RLS = 2.0 × 0.165% = 0.33%); if it's below **0.8% of entry**, bail with `mr-stop-too-tight`. Liquidity-agnostic, so it catches RLS without touching ATOM. Non-MR setups are unaffected. (`atrPct` is already computed in `computeIndicatorContext` and destructured into `scoreFromData` — **no extra plumbing and no `state` mutation**, so the main bot and the fast-scan runner apply it identically.) Tunable: raise to demand more room (skips more compressed-tape MR), lower to allow tighter stops. **Watch after deploy:** `mr-stop-too-tight` rejections should appear for ultra-compressed coins in scan-null logs while normally-volatile MR setups still pass.
 
 ---
 
@@ -356,6 +356,40 @@ Railway log analysis (main bot + runner, 2026-07-13→14) revealed three entry-f
 **#4 investigated, left as-is:** `getAdaptiveSetupDecision` (`stats.js`) blocking trend setups (`trend blocked n=134 ev=-6.04`) is using decayed stats correctly — trend setups genuinely have negative recent decayed EV. The blocking is legitimate behavior, not a poisoning artifact. Fixes 1-3 redirect the bot toward its profitable MR edge rather than forcing through negative-EV trend entries.
 
 **Watch after deploy:** `ema-distance-block` rejections should drop significantly for trend setups; `Pre-filtered before Claude:` should appear for any remaining structural blocks (saves budget); `[CONFLUENCE OVERRIDE]` should only fire for MR setups. If trend entries in bull still get blocked, check whether it's the EMA gate (raise 3.0→higher) or the adaptive setup decision (legitimate negative EV).
+
+---
+
+## Sideways / Mean-Reversion Overhaul (Dec 2026)
+
+Rules live in **`bot/mean-reversion.js`** (pure, shared by the live runner and `backtest.js`).
+**None of the thresholds were fitted or validated on live prices** — OKX is unreachable from the
+dev sandbox. Judge on ~30+ live MR trades; prefer switching a feature off over tuning it.
+
+| Feature | Off-switch (`=false`, set on BOTH main server and runner) | What it does |
+|---|---|---|
+| Single entry | `MR_SINGLE_ENTRY` | MR opens in one fill. No T2/T3, no DCA. Other setups still scale 40/35/25. |
+| Mean take-profit | `MR_MEAN_TP` | 65% closed at the EMA/VWAP mean; stop → breakeven after fees; rest aims 0.25 ATR short of the far range edge, max 24h. Far side <0.5 ATR past the mean → 100% at the mean. |
+| Range check | `MR_RANGE_CHECK` | Per coin, 72×1h: choppiness ≥38.2 and ≥2 separate touches per side. Reasons `mr-coin-trending`, `mr-no-range`. |
+| Open interest | `MR_OI_FILTER` | Price moved ≥0.5 ATR into the entry over 4h: OI ≥+3% blocks (`mr-oi-building`); OI ≤−2% adds the tag `mr-oi-flush` (no score, so no extra leverage). |
+| BTC shock | `MR_BTC_SHOCK_FILTER` | Any BTC 15m bar in the last hour >2.5× normal and >0.6% blocks new MR (`mr-btc-shock`) and cancels waiting MR limits. |
+| Limit entry | `MR_LIMIT_ENTRIES` | Rests at the range edge (0.1–0.5 ATR away) for 60 min. Needs trade-through after placement. Stop keeps its distance; the mean target is a level and does not move. |
+
+- **Liquidations are inferred, not read.** OKX publishes them only on a websocket; this bot polls.
+- **New lookups fail open** and `fetchOpenInterestHistory` bypasses the API circuit breaker on purpose.
+- **Fees are now real** (all setups): 0.05% taker / 0.02% maker on `size × price` (leverage included).
+  `trade.pnl` is NET; `grossPnl` and `fees` are in the trade's `raw`. Funding and slippage are still
+  NOT modelled live. Trades before this change are gross — do not compare across it.
+- **Stop floor fixed:** `MR_MIN_STOP_DISTANCE_PCT` was tested against 2.0 ATR while MR stops are 1.2 ATR
+  (`MR_SL_ATR_MULT`), and the `scoreSidewaysMeanReversion` rescue path skipped it entirely.
+- **MR sizing:** the 10%-of-equity cap binds on practically every trade and erased all "half size"
+  multipliers. For single-entry MR the multipliers now scale the cap. **Still true for other setups.**
+- **PR #76 repair:** it fed bar highs/lows into `maxFavorable`, which drives the trailing stop. Excursions
+  now live in `mfePrice`/`maePrice`; `maxFavorable` is price-only again.
+- **Old-wick guard** (`barExtremesSinceEntry`, all setups): a 15m bar that opened before the entry, the last
+  scale-in, or a breakeven stop move no longer triggers exits with its older high/low.
+- **PR #75 repair:** a queued limit was logged as `opened`. Outcomes are now `queued`, then
+  `opened/limit-filled` or `cancelled/limit-cancelled`.
+- Tests: `tests/mean-reversion.test.js`, `tests/classifier-hysteresis.test.js`.
 
 ---
 

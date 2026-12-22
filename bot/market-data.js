@@ -136,6 +136,34 @@ export async function fetchCandles(symbol, interval, limit = 200) {
   }
 }
 
+/**
+ * Hourly open interest for one swap, oldest → newest, or null.
+ * OKX rows are [ts, oi(contracts), oiCcy, oiUsd]. Deliberately NOT routed through
+ * fetchWithRetry: this is a nice-to-have, and its failures must not trip the
+ * circuit breaker that pauses all scanning.
+ */
+export async function fetchOpenInterestHistory(symbol, limit = 12) {
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/v5/rubik/stat/contracts/open-interest-history?instId=${symbol}&period=1H&limit=${limit}`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) }
+    );
+    if (!res.ok) {
+      console.warn(`[OI ${symbol}] HTTP ${res.status} — open-interest check skipped`);
+      return null;
+    }
+    const rows = (await res.json())?.data;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    return rows
+      .map((row) => ({ time: Number(row[0]), oi: Number(row[1]) }))
+      .filter((row) => Number.isFinite(row.time) && row.oi > 0)
+      .sort((a, b) => a.time - b.time);
+  } catch (err) {
+    console.warn(`[OI ${symbol}] ${err.message} — open-interest check skipped`);
+    return null;
+  }
+}
+
 export async function fetchFundingRate(symbol) {
   try {
     const data = await fetchWithRetry(
