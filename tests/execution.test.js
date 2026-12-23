@@ -2,7 +2,7 @@
  * Tests for bot/execution.js — the position-open + scaling critical path.
  *
  *  - portfolioValue: cash + reserved notional + clamped unrealized PnL
- *  - openPositionGradual: sizing, MAX_POSITION_SHARE cap, leverage tiers,
+ *  - openPositionGradual: sizing, MAX_POSITION_SHARE cap, leverage tiers (max 4x),
  *    circuit breaker, invalid-stop / cash-too-low guards, tranche plan
  *  - checkTranches: T2/T3 fills, cash accounting, SL NEVER LOOSENS
  *  - checkDCA: early-return guards (no network)
@@ -115,8 +115,8 @@ test("openPositionGradual - respects MAX_POSITION_SHARE cap (10%)", () => {
 
 test("openPositionGradual - leverage scales with score", () => {
   const tiers = [
-    { score: 8, lev: 6 },
-    { score: 7, lev: 5 },
+    { score: 8, lev: 4 },
+    { score: 7, lev: 4 },
     { score: 6, lev: 4 },
     { score: 5, lev: 3 },
     { score: 4, lev: 2 }

@@ -2,6 +2,7 @@ import {
   ATR_SL_MULT,
   DRAWDOWN_LIMIT,
   MAX_POSITION_SHARE,
+  MAX_LEVERAGE,
   mrFlags,
   RISK_PCT
 } from "./config.js";
@@ -116,11 +117,7 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   const { refusal, currVal, drawdown } = checkDrawdownHalt(state, livePrices, env, sendTelegram);
   if (refusal) return refusal;
 
-  const leverage = effectiveScore >= 8 ? 6
-    : effectiveScore >= 7 ? 5
-      : effectiveScore >= 6 ? 4
-        : effectiveScore >= 5 ? 3
-          : 2;
+  const leverage = Math.min(MAX_LEVERAGE, effectiveScore >= 6 ? 4 : effectiveScore >= 5 ? 3 : 2);
 
   const setupDecision = getAdaptiveSetupDecision(state, setupType);
   if (!setupDecision.allow) {
@@ -548,7 +545,7 @@ export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
   const lossATRs = currentAtr > 0 ? loss / currentAtr : 0;
   if (lossATRs < 0.7 || lossATRs > 2.5) return;
 
-  const currVal = portfolioValue(state);
+  const currVal = portfolioValue(state, deps.livePrices);
   if (state.peakValue && (state.peakValue - currVal) / state.peakValue > 0.08) return;
 
   try {

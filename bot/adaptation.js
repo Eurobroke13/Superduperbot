@@ -256,17 +256,18 @@ function getRegimePerformance(state, regimeLabel) {
   };
 }
 
-function printPortfolioSummary(state) {
+function printPortfolioSummary(state, livePrices = null) {
   const open  = Object.keys(state.positions).length;
   const total = state.trades.length;
   const pnl   = state.trades.reduce((s, t) => s + t.pnl, 0);
   const wins  = state.trades.filter(t => t.pnl > 0).length;
   const wr    = total > 0 ? ((wins / total) * 100).toFixed(1) : "N/A";
-  const val   = portfolioValue(state);
-  const dd    = state.peakValue ? ((state.peakValue - val) / state.peakValue * 100).toFixed(1) : "0.0";
+  const val   = portfolioValue(state, livePrices);
+  const dd    = state.peakValue ? (Math.max(0, state.peakValue - val) / state.peakValue * 100).toFixed(1) : "0.0";
+  const live  = val - portfolioValue(state);
   const cb    = state.circuitBreakerActive ? " ⚠CB" : "";
   const spend = estimateMonthlySpend(state.tokenUsage || { input: 0, output: 0 });
-  console.log(`=== $${val.toFixed(2)} | Cash:$${state.cash.toFixed(2)} | ${open}/${MAX_POSITIONS} | ${total}trades PnL:$${pnl.toFixed(2)} WR:${wr}% DD:${dd}% | ${state.lastRegime?.label ?? "?"}${cb} | Claude:$${spend.toFixed(2)} ===`);
+  console.log(`=== $${val.toFixed(2)} | Cash:$${state.cash.toFixed(2)} | ${open}/${MAX_POSITIONS} open:${live < 0 ? "-" : "+"}$${Math.abs(live).toFixed(2)} | ${total}trades PnL:$${pnl.toFixed(2)} WR:${wr}% DD:${dd}% | ${state.lastRegime?.label ?? "?"}${cb} | Claude:$${spend.toFixed(2)} ===`);
 }
 
 export {

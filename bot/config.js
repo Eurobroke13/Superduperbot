@@ -16,7 +16,8 @@ export const CLAUDE_MODEL   = "claude-sonnet-4-6";
 // -----------------------------------------------------------------------------
 export const PAPER_CASH         = 10000;
 export const RISK_PCT           = 0.03;
-export const MAX_LEVERAGE       = 6;
+// Owner's decision, 23 Dec 2026: high scores did not earn the 5x-6x they used to get.
+export const MAX_LEVERAGE = 4;
 export const MAX_POSITION_SHARE = 1 / 10;
 export const ATR_SL_MULT        = 2.0;
 export const ATR_TP_MULT        = 4.0;
