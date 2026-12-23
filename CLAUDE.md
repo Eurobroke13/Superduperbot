@@ -56,8 +56,9 @@ bot/
   scoring.js           — scoreSymbol, signal detection, autoApproveSignal, confirm15mBullTrend
   reports.js           — sendDailyReport (unused), sendWeeklyReview, premarketScan, sendTradeAnalysis
   adaptation.js        — Dynamic signal weight updates (time-decayed), regime stats tracking
-  execution.js         — Position sizing, tranche scale-ins (checkTranches), DCA (checkDCA)
-  telegram.js          — sendTelegram, notifyTrade (OPEN/CLOSE/PARTIAL/TRANCHE/DCA)
+  execution.js         — Position sizing, the one cheaper buy (checkDCA)
+  after-close.js       — Follows closed trades for 48h: exit too early or right?
+  telegram.js          — sendTelegram, notifyTrade (OPEN/CLOSE/PARTIAL/DCA)
   risk-gates.js        — Daily loss limit (4%), min R:R gate, mid-run drawdown halt (4%)
   runner-utils.js      — Pure helpers: buildRegimeConsensus, checkMidRunDrawdown, routeToApprovalLists, applySyncFilters, applyBullTrend15m, etc.
 db.js                  — Postgres pool, withTransaction, withBotLock (advisory lock)
@@ -87,8 +88,7 @@ Every position event pushes a Telegram message. Action types:
 - **OPEN** — new entry (direction, entry, SL, TP, score, reasons)
 - **CLOSE** — full exit (exit price, reason, PnL)
 - **PARTIAL** — TP1/TP2 partial close (% closed, exit price, PnL)
-- **TRANCHE** — T2/T3 scale-in fill (added margin, fill price, total, new avg, SL) — *added June 2026; previously only console-logged*
-- **DCA** — averaging into a drawdown position (fill price, new avg, margin)
+- **DCA** — the one cheaper buy in a losing trade (amount, fill price, new avg, margin, SL)
 
 ---
 
@@ -458,6 +458,35 @@ Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after
 - **Research:** new position-check comparisons and section 7, `replayShared` = both bots on one account with the live
   limits, without Claude. On random prices the position check once scored "BETTER" by $0.15 (it saves scale-in fees),
   so treat differences below ~$0.30 per $1,000 as nothing.
+
+---
+
+## Trade Building, After-Close Tracker, Final Test (24 Dec 2026)
+
+- **Nothing is added to a winning trade (the user's decision).** T2/T3 scale-ins are gone, so older notes on tranches are
+  history. A trade opens with 2/3 of its planned size (`FIRST_ENTRY_SHARE`). The last third is one cheaper buy
+  (`checkDCA`): price 0.8-1.5 of the entry's 1h ATR against us, open 1h+, before the first target, 15m position check not
+  against it, and `averageDownCheck` says yes (3 of 5 hourly readings, never when MACD and VWAP are both against).
+- **The stop never moves away when averaging down.** A full loser now costs about 1.3-1.7 ATR of the plan (was ~0.8).
+- The 3h/6h stop shrinking no longer runs live: it closed every trade before a cheaper buy could happen. The stop goes to
+  entry at the first target. MR (paused) still opens in one go and never averages down.
+- **After-close tracker (`bot/after-close.js`)**: for 48h after a close, which came first: 1 ATR further our way ("early")
+  or 1 ATR back ("right")? Counts per exit reason in `state.exitReview`, shown on `/pnl`. Luck gives ~50/50. It changes no
+  rule by itself: change an exit only if live counts AND the research say the same, 60+ cases, then test the change.
+- **`npm run research` = `flow-research.js` (test 1) then `research.js --trades` (tests 2 and 3).** `npm run research:all` is the old
+  full report. Test 1: taker flow, funding, open interest/long-short ratios from data.binance.vision, one ridge model
+  refitted monthly on the past, market-neutral, judged Jan 2025 onwards. Only "all three together" decides. Test 2: the
+  rules above against the old ones, 15m/30m momentum, Fibonacci 38-62%, support/resistance, after-exit.
+- **Test 3 (`combined-research.js`), the closest to a finished bot, at the user's request:** the bot proposes trades (bull,
+  bear, and coins trending alone in sideways markets) under the live rules; one model sees the new data, 15m/30m, Fibonacci,
+  levels, score, strength and label together, is refitted monthly on trades already closed, and takes the best third.
+  Learns from mid-2024, judged from Jan 2025. The log ends with `=== THE DECISION ===`.
+- **Stop rule (the user's decision, fixed before the results): if no test says PASSED, the project ends.** Do not tune
+  to rescue it. Filters inside test 2 that look good are only leads.
+- **Storage (`research-store.js`)**: with a Railway volume on the research service, history is kept and only new data is
+  fetched. It finds the volume through `RAILWAY_VOLUME_MOUNT_PATH`. Finished coin-months are never asked for again.
+- Simulator fairness, zero cost, random prices: new rules $0.01-0.05 per $1,000, old scale-ins +$0.19. Coarse price steps
+  add up to $0.30, so treat differences below that as nothing.
 
 ---
 
