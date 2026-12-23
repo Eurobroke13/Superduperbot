@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asLimit, findDamage, lastReport, leastBad } from "../last-research.js";
+import { asLimit, findDamage, lastReport, all15m } from "../last-research.js";
 import { REMOVED_SIGNALS, SIGNAL_WEIGHTS } from "../bot/config.js";
 import { brokeSwing, entryOn15, rsiDivergence, simTrend } from "../research.js";
 
@@ -73,7 +73,7 @@ function proposals({ seed = 1, bad = 0, edge = 0, n = 6000 } = {}) {
     const now = (r() - 0.5) * 4 - 0.1 + edge * dir * flow * 2 - (tag ? bad : 0);
     return { t: Date.parse("2024-07-05T00:00:00Z") + i * 3.4 * HOUR, sym: `C${i % 40}`, signal, regime: ["bull", "bear", "sideways"][i % 3], group: div ? "div-both" : "trend",
       setup: div ? "rsi-divergence" : "trend", tags: [div ? "rsi-divergence" : "ema", ...(tag ? ["poison"] : [])], score: 5, rank: r(), breadth: r(), held: 5, now,
-      limit: r() < 0.7 ? { net: now + 0.05, held: 6 } : null, m15: r() < 0.5, m30: r() < 0.5, fib: false, back: r() < 0.5, ahead: r() < 0.5, div1h: div, div15: false, known: { flow24h: flow } };
+      limit: r() < 0.7 ? { net: now + 0.05, held: 6 } : null, timed: i % 3 ? { net: now, held: 6 } : null, m15: r() < 0.5, m30: r() < 0.5, fib: false, back: r() < 0.5, ahead: r() < 0.5, div1h: div, div15: false, known: { flow24h: flow } };
   });
 }
 const all = { known: 1, total: 1 };
@@ -86,14 +86,14 @@ test("damage: throws out a proven loser, keeps harmless things, and says so", ()
   assert.ok(findDamage(asLimit(proposals({ seed: 3 }))).dropped.length <= 2);
 });
 test("full report: passes with a real edge, fails on random trades", async () => {
-  assert.match(await lastReport(proposals({ edge: 1.5, bad: 1, seed: 4 }), all), /CONTINUE: the full bot/);
-  for (const seed of [5, 6, 7]) assert.match(await lastReport(proposals({ seed }), all), /STOP: neither the full bot/);
+  assert.match(await lastReport(proposals({ edge: 1.5, bad: 1, seed: 4 }), all), /CONTINUE: the bot with/);
+  for (const seed of [5, 6, 7]) assert.match(await lastReport(proposals({ seed }), all), /STOP: neither bot/);
 });
 
-test("the bull-only bot sees nothing but bull trend longs", () => {
-  const e = { group: "trend", setup: "trend", signal: "long", regime: "bull" };
-  assert.equal(leastBad(e), true);
-  for (const x of [{ signal: "short" }, { regime: "sideways" }, { setup: "breakout" }, { group: "own" }]) assert.equal(leastBad({ ...e, ...x }), false);
+test("the 15m bot keeps every market, and drops only plays that never turned on 15m", () => {
+  const e = (regime, setup, timed) => ({ regime, setup, now: 1, held: 5, timed });
+  const out = all15m([e("bull", "trend", { net: 2, held: 3 }), e("bear", "trend", { net: 3, held: 3 }), e("sideways", "trend", { net: 4, held: 3 }), e("bull", "trend", null), e("bear", "rsi-divergence")]);
+  assert.deepEqual(out.map(x => [x.regime, x.now]), [["bull", 2], ["bear", 3], ["sideways", 4], ["bear", 1]]);
 });
 
 test("15m entry: waits for a dip and the turn, stop under the dip, mirrored for shorts", () => {

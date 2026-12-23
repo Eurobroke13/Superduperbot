@@ -5,8 +5,8 @@
 //   3. it throws out what does damage: every month, on closed trades only, each play
 //      and each indicator with a PROVEN loss so far is dropped
 //
-// Fixed before any result was seen. Two bots decide: "the full bot", and "the bull-only
-// bot" (the user's idea: keep the least bad strategy, decide its entries on 15m). Same rule
+// Fixed before any result was seen. Two bots decide, both trading bull, bear and
+// sideways: one enters with limit orders, one decides every entry on 15m. Same rule
 // as before: a proven profit after costs, and a profit in 2025 AND in 2026. These
 // two years have now been used for many tests, so even a pass means paper money
 // first. If it fails, the project ends (the user's decision).
@@ -59,8 +59,8 @@ export const on15m = (events) => events.filter(e => e.timed).map(e => ({ ...e, n
 /** The same proposals as limit orders; the ones that never filled are no trades. */
 export const asLimit = (events) => events.filter(e => e.limit).map(e => ({ ...e, now: e.limit.net, held: e.limit.held }));
 
-/** The user's idea: keep the least bad strategy and work on its entries. */
-export const leastBad = (e) => e.group === "trend" && e.setup === "trend" && e.signal === "long" && e.regime === "bull";
+/** Every entry decided on 15m: the bot's own plays after a dip and turn; divergences are timed on 15m already. */
+export const all15m = (events) => [...on15m(events.filter(e => e.setup !== "rsi-divergence")), ...events.filter(e => e.setup === "rsi-divergence")];
 const breathe = () => new Promise(r => setImmediate(r)); // lets the web server answer
 
 export async function lastReport(events, coverage, judgeFrom = JUDGE_FROM) {
@@ -68,31 +68,34 @@ export async function lastReport(events, coverage, judgeFrom = JUDGE_FROM) {
   const inBot = events.filter(e => e.known && !["div-1h", "div-15m"].includes(e.group)); // those two only explain
   const limit = asLimit(inBot), main = choose(limit, names, judgeFrom, findDamage);
   await breathe();
-  const bull = events.filter(e => e.known && leastBad(e)), bullLimit = asLimit(bull), bull15 = on15m(bull), focus = choose(bull15, names, judgeFrom, null, 100); // a small strategy: start learning at 100 trades
+  const quick = choose(all15m(inBot), names, judgeFrom, findDamage);
   await breathe();
   const later = (evs) => evs.filter(e => e.t >= judgeFrom);
   const L = ["=== THE LAST TEST ===",
-    "The learning bot with RSI divergence, limit orders and automatic removal of what does damage.",
+    "The learning bot in bull, bear and sideways markets, with RSI divergence and automatic removal of what does damage.",
     "Averages per $1,000 of planned position, after costs.",
     `New data found for ${(100 * coverage.known / Math.max(1, coverage.total)).toFixed(0)}% of ${coverage.total} proposals. Limit orders filled: ${(100 * limit.length / Math.max(1, inBot.length)).toFixed(0)}%.`,
-    "", "THE TWO THAT DECIDE", ...lines("the full bot", main.taken), ...lines("bull trend longs only, entered on 15m", focus.taken),
+    "", "THE TWO THAT DECIDE", ...lines("the bot with limit orders", main.taken), ...lines("the bot with 15m entries", quick.taken),
     "", "TO UNDERSTAND IT (these do not decide)"];
-  for (const r of ["bull", "bear", "sideways"]) L.push(...lines(`the full bot, ${r}`, main.taken.filter(e => e.regime === r)));
-  const now2 = later(bull), lim = later(bullLimit);
-  L.push("", "BETTER ENTRIES FOR THE LEAST BAD STRATEGY (bull trend longs, no model)",
-    ...lines("today's entry, market order", now2), ...lines("limit order, 0.25 ATR lower", lim), ...lines("15m entry: dip, then 15m turns up", later(bull15)));
-  L.push("  By score, 15m entry:");
-  for (const [a, b] of [[5, 6], [6, 7], [7, 99]]) L.push(...lines(`score ${a}${b < 99 ? ` to ${b}` : "+"}`, later(bull15).filter(e => e.score >= a && e.score < b)));
-  for (const [name, f] of [["RSI higher low on 1h", e => e.div1h], ["RSI higher low on 15m", e => e.div15],
-    ["15m already going up", e => e.m15 === true], ["15m still dipping", e => e.m15 === false],
-    ["15m and 30m both going up", e => e.m15 === true && e.m30 === true], ["in the Fibonacci zone", e => e.fib === true],
-    ["support close below", e => e.back === true], ["no resistance close above", e => e.ahead === false]]) {
-    L.push(...lines(`limit order + ${name}`, lim.filter(f)));
+  for (const r of ["bull", "bear", "sideways"]) L.push(...lines(`the bot with limit orders, ${r}`, main.taken.filter(e => e.regime === r)));
+  for (const r of ["bull", "bear", "sideways"]) L.push(...lines(`the bot with 15m entries, ${r}`, quick.taken.filter(e => e.regime === r)));
+  L.push("", "WHICH ENTRY IS BETTER? (the bot's own plays, no model, no divergence trades)");
+  const own = later(inBot.filter(e => e.setup !== "rsi-divergence"));
+  for (const r of ["bull", "bear", "sideways"]) {
+    const xs = own.filter(e => e.regime === r), lim = asLimit(xs);
+    L.push(`  ${r.toUpperCase()}`, ...lines("today's entry, market order", xs), ...lines("limit order, 0.25 ATR better", lim), ...lines("15m entry: dip, then 15m turns", on15m(xs)));
+    for (const [name, f] of [["RSI divergence on 1h", e => e.div1h], ["RSI divergence on 15m", e => e.div15],
+      ["15m already agrees", e => e.m15 === true], ["15m still against", e => e.m15 === false],
+      ["15m and 30m both agree", e => e.m15 === true && e.m30 === true], ["in the Fibonacci zone", e => e.fib === true],
+      ["a level close behind", e => e.back === true], ["no level close ahead", e => e.ahead === false]]) {
+      L.push(...lines(`limit order + ${name}`, lim.filter(f)));
+    }
   }
+  L.push("  By score, 15m entry, all markets:");
+  for (const [a, b] of [[5, 6], [6, 7], [7, 99]]) L.push(...lines(`score ${a}${b < 99 ? ` to ${b}` : "+"}`, on15m(own).filter(e => e.score >= a && e.score < b)));
   await breathe();
-  L.push("", "What does each change add?",
+  L.push("", "What does each change add? (to the bot with limit orders)",
     ...lines("without removing anything", choose(limit, names, judgeFrom).taken),
-    ...lines("entries on 15m instead of limit orders", choose([...on15m(inBot), ...limit.filter(e => e.setup === "rsi-divergence")], names, judgeFrom, findDamage).taken),
     ...lines("market orders instead of limit orders", choose(inBot, names, judgeFrom, findDamage).taken),
     ...lines("without RSI divergence trades", choose(limit.filter(e => e.setup !== "rsi-divergence"), names, judgeFrom, findDamage).taken));
   // The user's version: throw out once whatever was bad. Judged on the same years it
@@ -121,9 +124,9 @@ export async function lastReport(events, coverage, judgeFrom = JUDGE_FROM) {
   if (!count.size) L.push("  nothing had proven damage");
   const thrown = limit.filter(e => e.t >= judgeFrom && !main.keptAt(e));
   if (thrown.length) L.push(...lines("the trades it refused for that reason", thrown));
-  const won = [["the full bot", main], ["the bull-only bot", focus]].filter(([, r]) => judgeTrades(r.taken).passed).map(([n]) => n);
+  const won = [["the bot with limit orders", main], ["the bot with 15m entries", quick]].filter(([, r]) => judgeTrades(r.taken).passed).map(([n]) => n);
   L.push("", "=== THE DECISION ===", won.length
     ? `CONTINUE: ${won.join(" and ")} made a proven profit after costs, in 2025 and in 2026. Paper money first.`
-    : "STOP: neither the full bot nor the bull-only bot has a proven profit in 2025 and 2026 after costs.");
+    : "STOP: neither bot has a proven profit in 2025 and 2026 after costs.");
   return L.join("\n");
 }

@@ -542,9 +542,9 @@ ratios is free at data.binance.vision.
   were no better than luck.
 - **The last test (`last-research.js`, `npm run research`; the previous tests are `npm run research:final3`):** the learning bot plus
   RSI divergence (1h, timed on 15m, both swings at the same candles), limit orders (0.25 ATR better, 4 h, must trade through)
-  and monthly removal of plays and indicators with a proven loss, using closed trades only. Same pass rule. Two bots decide:
-  "the full bot", and "the bull-only bot" (the user's idea: keep the least bad strategy, bull trend longs, and improve its
-  entries: 1h picks the coin, 15m decides the moment: dip, turn, stop under the dip). The table of entry filters beside it gives leads only: with ten lines, one looks good by luck.
+  and monthly removal of plays and indicators with a proven loss, using closed trades only. Same pass rule. Two bots decide, both
+  trading bull, bear and sideways (the user does NOT want a bull-only bot): one enters with limit orders, one decides every
+  entry on 15m (1h picks the coin, then dip, turn, stop under the dip). The table of entry filters beside it gives leads only: with ten lines, one looks good by luck.
 - **Removing losers after seeing them always flatters.** On worthless random trades it turned -$0.69 into +$0.23 on the same
   years and changed nothing on new ones. Those lines are labelled "flattering" and never decide.
 - **Lost in both years (23 Dec research):** sideways longs, bear trend shorts, breakout longs, momentum both ways, bull pullbacks,
