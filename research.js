@@ -714,7 +714,7 @@ export function cause(evs) {
   };
   const net = proven("base"), gross = proven("gross"), right = proven("right", 0.5);
   if (net === "BETTER") return "MAKES MONEY";
-  if (gross === "BETTER") return "FEES: a real edge, but the costs eat it";
+  if (gross === "BETTER") return "FEES: a real edge before costs, nothing proven after them";
   if (right === "BETTER") return "EXIT: enters in the right direction, then gives it back";
   if (right === "WORSE") return "ENTRY: enters in the wrong direction";
   return "NO EDGE: the entry is no better than a coin toss";

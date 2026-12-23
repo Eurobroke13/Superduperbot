@@ -238,8 +238,10 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   let totalNotional = totalSize * price;
   // The 10%-of-equity cap is hit on practically every trade, which silently
   // erased every "half size" instruction above it. A single-entry MR trade goes
-  // in all at once, so its size cuts must be applied to the cap itself.
-  const maxNotional = currVal * MAX_POSITION_SHARE * (singleEntry ? Math.min(1, combinedRiskMult) : 1);
+  // in all at once, so its size cuts must be applied to the cap itself. The same
+  // goes for an explicit half-size order (learning phase, confluence override).
+  const capMult = singleEntry ? combinedRiskMult : candidate.overrideSizeMult > 0 ? candidate.overrideSizeMult : 1;
+  const maxNotional = currVal * MAX_POSITION_SHARE * Math.min(1, capMult);
   if (totalNotional > maxNotional) {
     totalNotional = maxNotional;
     totalSize = totalNotional / price;
