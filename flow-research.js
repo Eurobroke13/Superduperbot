@@ -166,7 +166,7 @@ function exitPrice(coin, T, from) {
   for (let h = T / HOUR - 1; h >= from / HOUR; h--) { const r = coin.hours.get(h); if (r?.[FIELD.last]) return r[FIELD.last]; }
   return NONE;
 }
-const monthOf = (t) => new Date(t).toISOString().slice(0, 7);
+export const monthOf = (t) => new Date(t).toISOString().slice(0, 7);
 export const addMonth = (m, n) => monthOf(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1 + n, 1));
 
 /** members: month → symbols. Returns one entry per 8 hours. */
@@ -309,7 +309,7 @@ export function flowReport(results, info) {
 }
 
 // ── Download ─────────────────────────────────────────────────────────────────
-async function getFile(url) {
+export async function getFile(url) {
   let last = "";
   for (let i = 0; i < 6; i++) {
     try {
@@ -344,10 +344,11 @@ const daysOf = (m) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCD
 const NO_STORE = { on: false, getJson: () => null, setJson: () => {} };
 
 /** Everything needed of one coin in one month; a finished month never changes. */
-async function coinMonth(get, s, m) {
+export async function coinMonth(get, s, m) {
   const c = { hours: new Map(), funding: [], metrics: new Map() }, missing = { minutes: 0, funding: 0, crowding: 0 };
   const f = await get(`${HOST}/monthly/klines/${s}/1m/${s}-1m-${m}.zip`);
-  if (f) addMinutes(unzip(f), c); else missing.minutes = 1;
+  if (!f) return { hours: [], funding: [], metrics: [], missing: { minutes: 1, funding: 1, crowding: daysOf(m) } };
+  addMinutes(unzip(f), c);
   const g = await get(`${HOST}/monthly/fundingRate/${s}/${s}-fundingRate-${m}.zip`);
   if (g) addFunding(unzip(g), c); else missing.funding = 1;
   await pool(Array.from({ length: daysOf(m) }, (_, i) => `${m}-${String(i + 1).padStart(2, "0")}`), 8, async (d) => {
@@ -443,7 +444,9 @@ async function main() {
     labels = labelHours(btc1h, btc1d, btc1h.map(c => c.time + HOUR).filter(T => T >= start(judgeMonth)));
   } catch (err) { say(`No market labels: ${err.message}`); }
   say("Fitting the model month by month...");
-  const text = flowReport(runAll(coins, members, start(first), start(judgeMonth), to), { coins: coins.size, labels });
+  const results = runAll(coins, members, start(first), start(judgeMonth), to);
+  const text = flowReport(results, { coins: coins.size, labels });
+  (await import("./combined-research.js")).noteTest1(judge(results.get("all three together").days).word === "MAKES MONEY");
   status = text;
   for (const l of text.split("\n")) console.log(l);
   server.close();

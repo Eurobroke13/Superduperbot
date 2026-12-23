@@ -473,11 +473,15 @@ Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after
 - **After-close tracker (`bot/after-close.js`)**: for 48h after a close, which came first: 1 ATR further our way ("early")
   or 1 ATR back ("right")? Counts per exit reason in `state.exitReview`, shown on `/pnl`. Luck gives ~50/50. It changes no
   rule by itself: change an exit only if live counts AND the research say the same, 60+ cases, then test the change.
-- **`npm run research` = `flow-research.js` (test 1) then `research.js --trades` (test 2).** `npm run research:all` is the old
+- **`npm run research` = `flow-research.js` (test 1) then `research.js --trades` (tests 2 and 3).** `npm run research:all` is the old
   full report. Test 1: taker flow, funding, open interest/long-short ratios from data.binance.vision, one ridge model
   refitted monthly on the past, market-neutral, judged Jan 2025 onwards. Only "all three together" decides. Test 2: the
   rules above against the old ones, 15m/30m momentum, Fibonacci 38-62%, support/resistance, after-exit.
-- **Stop rule (the user's decision, fixed before the results): if neither test says PASSED, the project ends.** Do not tune
+- **Test 3 (`combined-research.js`), the closest to a finished bot, at the user's request:** the bot proposes trades (bull,
+  bear, and coins trending alone in sideways markets) under the live rules; one model sees the new data, 15m/30m, Fibonacci,
+  levels, score, strength and label together, is refitted monthly on trades already closed, and takes the best third.
+  Learns from mid-2024, judged from Jan 2025. The log ends with `=== THE DECISION ===`.
+- **Stop rule (the user's decision, fixed before the results): if no test says PASSED, the project ends.** Do not tune
   to rescue it. Filters inside test 2 that look good are only leads.
 - **Storage (`research-store.js`)**: with a Railway volume on the research service, history is kept and only new data is
   fetched. It finds the volume through `RAILWAY_VOLUME_MOUNT_PATH`. Finished coin-months are never asked for again.

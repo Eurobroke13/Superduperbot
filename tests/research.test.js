@@ -215,7 +215,8 @@ test("trade report ends with a plain pass or fail", () => {
   });
   const info = { coins: 1, from: Date.parse("2025-01-05"), to: Date.parse("2026-12-20") };
   const good = tradesReport(evs(1), info);
-  assert.match(good, /TEST 2: PASSED/);
-  assert.match(good, /stop .*too early 75%.*→ TOO EARLY/);
-  assert.match(tradesReport(evs(0), info), /TEST 2: FAILED/);
+  assert.equal(good.passed, true);
+  assert.match(good.text, /TEST 2: PASSED/);
+  assert.match(good.text, /stop .*too early 75%.*→ TOO EARLY/);
+  assert.match(tradesReport(evs(0), info).text, /TEST 2: FAILED/);
 });

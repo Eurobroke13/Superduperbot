@@ -40,7 +40,9 @@ import {
 
 export const HOUR = 3600000;
 const COINS = Number(process.env.RESEARCH_COINS || 60);
-const MONTHS = Number(process.env.RESEARCH_MONTHS || 24);
+const TRADES_ONLY = process.argv.includes("--trades");
+// The combined model needs trades from 2024 to learn from before it is judged on 2025.
+const MONTHS = Number(process.env.RESEARCH_MONTHS || (TRADES_ONLY ? 30 : 24));
 const WARMUP = 500;                 // CANDLE_LIMIT: what the live scorer sees
 const MAX_HOLD = 168;               // live max age, hours
 const SLIP = 0.0003;
@@ -563,7 +565,7 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
       const T = c[i].time + HOUR;
       const e4 = end4(T), e15 = end15(T);
       const label = labels.get(T)?.fixed;
-      if (tradesOnly && (label === "sideways" || busy.trend > T)) continue;
+      if (tradesOnly && (label === "sideways" ? busy.own > T : busy.trend > T && busy["momentum-off"] > T)) continue;
       if (!label || c[i + 1].time !== T) continue; // skip gaps in the data
       const win = c.slice(i - WARMUP + 1, i + 1);
       const win4 = c4.slice(Math.max(0, e4 - 200), e4);
@@ -584,24 +586,8 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         push(name, cand, { today: r.net }, r);
       }
 
-      // Sideways idea: Bitcoin is flat, but this coin trends by itself. Scored and
-      // gated exactly as a bull/bear trade, using the coin's own direction.
-      if (label === "sideways" && free("own")) {
-        const own = compute4hBias(win4.slice(-60), { ema });
-        if (own !== "sideways" && own === compute4hBias(win.slice(-60), { ema, separationPct: 0.0015 })) {
-          const o = scoreFromData(sym, win, win4, { label: own }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
-          if (o && gate(o, own) === "trend") {
-            const today = simTrend(o, future);
-            push("own", o, { today: today.net, beTp: simTrend(o, future, { beAt: "tp1" }).net }, today);
-          }
-        }
-      }
-
-      const cand = scoreFromData(sym, win, win4, { label }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
-      const group = cand && gate(cand, label);
-      if (!group || !free(group)) continue;
-      if (tradesOnly) {
-        if (group !== "trend") continue;
+      // One trade by the live rules, with everything the chart shows at that moment.
+      const measure = (group, cand) => {
         const check = checker(cand.signal, cand.setupType), dir = sideOf(cand);
         const old = simTrend(cand, future, { check });
         const now = simTrend(cand, future, { check, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
@@ -610,13 +596,32 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         const fib = fibRetrace(cand.signal, win);
         const left = start + Math.round(now.hours * 4);
         push(group, cand, {
-          ...levelsNear(cand, win, win4), reason: now.reason,
+          ...levelsNear(cand, win, win4), reason: now.reason, held: now.hours,
           after: afterExit(cand.signal, now.exit, cand.atrVal, fine.slice(left, left + WATCH_HOURS * 4)),
           old: old.net, once: simTrend(cand, future, { check, avgDown: () => false }).net, now: now.net, averaged: now.averaged,
           m15: agrees(near15), m30: agrees(aggregate(near15, 2, BAR)), fib: fib !== null && fib >= 0.382 && fib <= 0.618
         }, now);
-        continue;
+      };
+
+      // Sideways idea: Bitcoin is flat, but this coin trends by itself. Scored and
+      // gated exactly as a bull/bear trade, using the coin's own direction.
+      if (label === "sideways" && free("own")) {
+        const own = compute4hBias(win4.slice(-60), { ema });
+        if (own !== "sideways" && own === compute4hBias(win.slice(-60), { ema, separationPct: 0.0015 })) {
+          const o = scoreFromData(sym, win, win4, { label: own }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
+          if (tradesOnly) { if (o && ["trend", "momentum-off"].includes(gate(o, own))) measure("own", o); }
+          else if (o && gate(o, own) === "trend") {
+            const today = simTrend(o, future);
+            push("own", o, { today: today.net, beTp: simTrend(o, future, { beAt: "tp1" }).net }, today);
+          }
+        }
       }
+
+      if (tradesOnly && label === "sideways") continue;
+      const cand = scoreFromData(sym, win, win4, { label }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
+      const group = cand && gate(cand, label);
+      if (!group || !free(group)) continue;
+      if (tradesOnly) { measure(group, cand); continue; }
       if (group === "mr") {
         cand.mrRange = analyzeRange(win);
         const old = simTrend(cand, future);
@@ -687,7 +692,7 @@ export function replayShared(events) {
 const pick = (evs, key) => evs.filter(e => Number.isFinite(e[key])).map(e => ({ t: e.t, v: e[key] }));
 const usd = (pct) => `${pct < 0 ? "-" : "+"}$${Math.abs(pct * 10).toFixed(2)}`; // per $1,000 position
 
-function line(name, xs) {
+export function line(name, xs) {
   if (!xs.length) return `  ${name.padEnd(46)} no trades`;
   const v = xs.map(x => x.v);
   const win = (100 * v.filter(x => x > 0).length / v.length).toFixed(0);
@@ -1038,11 +1043,22 @@ export function tradesReport(events, info) {
   L.push("", passed
     ? "FINAL ANSWER, TEST 2: PASSED. Today's bull and bear trades made money after costs in every year, with proof."
     : "FINAL ANSWER, TEST 2: FAILED. Today's bull and bear trades have no proven profit after costs.");
-  L.push("\n=== END OF RESEARCH ===");
-  return L.join("\n");
+  return { text: L.join("\n"), passed };
 }
 
 // ── Run ──────────────────────────────────────────────────────────────────────
+async function finalTests(events, { coins, to, store, say }) {
+  const { JUDGE_FROM, addNewData, combinedReport, decision, readTest1 } = await import("./combined-research.js");
+  const judged = events.filter(e => e.group === "trend" && e.t >= JUDGE_FROM);
+  const two = tradesReport(judged, { coins, from: JUDGE_FROM, to });
+  say(two.text); // out first: the next step still needs the internet
+  let three = { text: "TEST 3 DID NOT RUN", passed: null };
+  try {
+    three = combinedReport(events, await addNewData(events, { store, say }));
+  } catch (err) { three.text += `: ${err.message}`; }
+  return `${three.text}\n${decision(readTest1(), two.passed, three.passed)}\n=== END OF RESEARCH ===`;
+}
+
 async function main() {
   // Railway checks /health on every service built from this repo.
   let status = "starting";
@@ -1084,9 +1100,8 @@ async function main() {
   const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
-  const tradesOnly = process.argv.includes("--trades");
-  const events = await collect(coins, labels, btc15, say, { tradesOnly });
-  const text = tradesOnly ? tradesReport(events, { coins: coins.size, from, to: now }) : report(events, labels, btc1h, {
+  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY });
+  const text = TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
     weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),
     baskets: Object.fromEntries([
