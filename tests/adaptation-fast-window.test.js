@@ -103,3 +103,18 @@ test("updateDynamicWeights - populates signalStats with counts and pnl", () => {
   assert.equal(stats.count, 30);
   assert.ok(typeof stats.totalPnl === "number");
 });
+
+test("updateDynamicWeights - running it again changes nothing (it runs every few minutes)", () => {
+  const signal = "h4-bull";
+  // 15 trades: enough for the fast window, too few for the slow one.
+  const trades = [
+    ...makeTrades(60, { winRate: 0.5, signal: "other" }),
+    ...makeTrades(8, { winRate: 0, signal }),
+    ...makeTrades(12, { winRate: 1, signal })
+  ];
+  const state = makeState(trades);
+  updateDynamicWeights(state);
+  const first = { ...state.dynamicWeights };
+  for (let i = 0; i < 20; i++) updateDynamicWeights(state);
+  assert.deepEqual(state.dynamicWeights, first);
+});

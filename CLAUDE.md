@@ -12,9 +12,9 @@ There are 6 services in the `patient-analysis` Railway project (`production` env
 | Service | Type | Schedule | Command | Purpose |
 |---|---|---|---|---|
 | **Superduperbot** | Always-on server | Every 15 min (internal) | `npm start` → `node server.js` | Main bot: full regime refresh, scoring, Claude approval, exits |
-| **superduperbot-runner** | Cron | Every 2 min | `npm run task:fast-scan` | Fast scan: exit checks + auto-only entries between main runs, NO Claude calls, NO regime refresh |
+| **superduperbot-runner** | Cron | Every 5 min | `npm run task:fast-scan` | FULL bot run, same code as the main server (the "fast-scan" name is historical). In practice the main engine: label, news, exits, ~3 of 4 scans, Claude, opens and closes |
 | **superduperbot-weekly** | Cron | Sundays 08:00 UTC | `npm run task:weekly-review` | Weekly performance report to Telegram |
-| **superduperbot-trade-a...** | Cron | Sundays 08:00 UTC | `npm run task:trade-analysis` | Trade breakdown report (setup/approval/signal stats) |
+| **superduperbot-trade-a...** | Cron | Sundays 08:00 UTC | `node task-runner.js trade-analysis` | Trade breakdown report (setup/approval/signal stats) |
 | **superduperbot-premarket** | Cron | Daily | `npm run task:premarket` | **DISABLED in code** — premarket case is a no-op in task-runner.js |
 | ~~**apply-seed-job**~~ | One-off | Manual | `node backtest.js --seed-safe` | **DELETED** — was seeding regime/signal stats from backtest. Recreate a one-off (point config at a dedicated `railway-*.json`) if seeding/pruning/analysis is needed. |
 
@@ -22,10 +22,20 @@ There are 6 services in the `patient-analysis` Railway project (`production` env
 
 **Railway config-as-code (June 2026):** The root `railway.json` hardcodes `startCommand: "npm start"`, and every service that deploys from this repo inherits it — which silently overrides each service's dashboard start command. This is why the runner kept launching the full server. The fix is a **separate `railway-runner.json`** (runs `npm run task:fast-scan`, no `/health` healthcheck since it's a cron worker, not a web server). The runner service must point its config-file path at `railway-runner.json` in Railway Settings → Config-as-code. The main **Superduperbot** server keeps using `railway.json` (`npm start`). Do NOT change the `startCommand` value in the shared `railway.json` — it would break the main server.
 
-### How main bot and fast-scan runner coordinate
-- Main bot (15 min): loads state → refreshes regime → fetches news → scores 60 contracts → Claude approval → saves state
-- Fast-scan runner (2 min): loads state → uses **cached regime** → scores batch → **auto-approves only** (no Claude) → saves state
-- **Postgres advisory lock** (`withBotLock` in `db.js`) prevents them running simultaneously — if the main bot is mid-run when the cron fires, the fast-scan skips that cycle with `[LOCK] Another bot run is active — skipping this run`
+### ONE strategy, TWO clocks (the user's standing rule)
+**Every strategy change must work for both bots together, each on its own timeframe.** They are one bot run from
+two services: same code, same account, same rules.
+- **Same run in both**, main every 15 min, runner every 5: exits and waiting orders → label + news if older than
+  14 min (whoever comes first; the other uses it) → scan the next 60 coins → Claude → save. Together every coin is
+  scanned about every 20 min; the main bot alone would need over an hour.
+- Never add a "runner only" / "main only" rule. A fast mode without Claude existed until Dec 2026 but was never
+  active (its flag was set after `runner.js` had read it); it was removed. Making it real would have dropped Claude
+  from ~75% of scans.
+- Anything done "once per hour/candle" must remember it in the shared state (see `pos.checkedBar`), or both do it.
+- `bot/service-sync.js` compares the Railway variables of the two services and sends one Telegram if they differ for
+  30 min. Add new rule switches to its `RULES` list.
+- To judge live behaviour read BOTH services' logs; `=== BOT RUN === … (main|runner)` says which is which.
+- **Postgres advisory lock** (`withBotLock` in `db.js`, waits up to 45s) stops them running at the same moment.
 - **Symbol rotation** — both services share `state.scanBatchOffset` (persisted in Postgres). Each run advances the offset by `maxSymbolsPerRun` (60 in sideways, 50 otherwise). They naturally interleave: main bot scans 0-60, runner picks up at 60-120, etc. — full ~250-symbol universe covered in ~10 min combined.
 
 ---
@@ -34,7 +44,7 @@ There are 6 services in the `patient-analysis` Railway project (`production` env
 
 ```
 server.js              — Express server, internal 15-min scheduler, /health /pnl /run endpoints
-task-runner.js         — CLI entry point for all cron jobs (fast-scan, weekly-review, etc.)
+task-runner.js         — CLI entry point for all cron jobs (fast-scan = full bot run, weekly-review, etc.)
 bot/
   runner.js            — Core bot logic: checkAllExits → phaseRegimeAndExits → phaseScan
   deps.js              — Dependency injection wiring; wraps runBot with withBotLock
@@ -419,6 +429,35 @@ hour) and fills scale-ins at the original entry price. Prefer `research.js`.
 
 **`checkBearShortExit` is dead code:** `_bearRegime` is never stored on the position, so it has never run live.
 Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after a tiny gain.
+
+---
+
+## Position Check, News Guard, Combined Replay (Dec 2026)
+
+- **Position check (`bot/position-check.js`) — LIVE, by the user's decision (23 Dec): it closes trades and sends only the
+  normal CLOSE message. No "would have" messages.** Once per closed 15m candle per position, whichever service gets there
+  first. Two candles in a row against the trade: trend = 15m MACD and 24h VWAP → `indicators-against`; sideways = closes
+  beyond the prior 3-day range → `range-broken`. Only before the first take-profit, so it cannot cut long winners. The
+  coin then rests 4h+. NOT proven on real prices: read "Position check" in the research report; if WORSE, switch it off.
+  Off: `POSITION_CHECK=false` on both services.
+- **Claude tokens:** `certainRefusal` (`bot/execution.js`) runs before Claude: drawdown halt, blocked setup, blocked coin →
+  no call. In the 1-2 Sept logs 48 of 63 approval calls (78% of their cost) were made during the drawdown halt, when nothing could open. A Claude
+  "no" now stands 60 min for the same setup (was 20), a "yes" 20 min; the verdict cache is shared by both services.
+  Runner-without-Claude was considered: it would delay entries up to 15 min and save little once this waste is gone.
+- **News guard (`bot/news.js`).** Replaces CryptoPanic (free API withdrawn 2026, failing silently). OKX delisting notices
+  + four RSS feeds. Bad news blocks NEW trades in that coin for 24h (delisting 7 days) and cancels waiting orders. No
+  score boost, no Claude calls, majors never blocked. Every source is logged (`[NEWS] CoinDesk: 25 ok | …`); Telegram
+  after 12h with all dead. **URLs untested from the sandbox: read the first `[NEWS]` line.** Off: `NEWS_FILTER=false`.
+- **`fetchAllContracts` skips swaps with `expTime` set** (OKX fills it in once a delisting is announced).
+- **`updateDynamicWeights` now really runs every run**; it sat below an early return and only ran after a close.
+  Weights with 10-19 trades no longer multiply on every call.
+- **Research run killed twice (23 Dec):** the host sent SIGTERM ~70 s into the testing phase and restarted it, so it
+  looped. Cause not stated in the log; the process held ~25 MB per coin and never let its web server answer while
+  testing. Now candles are packed, the loop yields every 50 hours, memory is in each progress line, and a SIGTERM
+  prints `RESEARCH STOPPED BY THE HOST` and exits 0 so it does not loop. If it recurs, lower `RESEARCH_COINS`.
+- **Research:** new position-check comparisons and section 7, `replayShared` = both bots on one account with the live
+  limits, without Claude. On random prices the position check once scored "BETTER" by $0.15 (it saves scale-in fees),
+  so treat differences below ~$0.30 per $1,000 as nothing.
 
 ---
 

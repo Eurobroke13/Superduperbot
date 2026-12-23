@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOUR, fetchHistory, labelHours, simMr, simTrend, to4h, verdict, weekBootstrap } from "../research.js";
+import { HOUR, fetchHistory, labelHours, pack, replayShared, simMr, simTrend, to4h, unpack, verdict, weekBootstrap } from "../research.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} !== ${b}`);
 const bar = (open, high, low, close) => ({ open, high, low, close });
@@ -91,4 +91,24 @@ test("history paging keeps closed candles only and stops at `since`", async () =
     assert.equal(c.at(-1).time, now - HOUR, "the still-open candle is dropped");
     assert.equal(c[0].time, now - 500 * HOUR);
   } finally { globalThis.fetch = real; }
+});
+
+test("both bots together: one account, live limits, slots freed when trades end", () => {
+  const ev = (sym, h, o = {}) => ({ group: "trend", sym: `${sym}-USDT-SWAP`, t: h * HOUR, signal: "long", score: 6, regime: "bull", live: { net: 1, hours: 5, wait: 0 }, ...o });
+  const r = replayShared([
+    ev("SOL", 0), ev("AVAX", 0), ev("NEAR", 0),             // third of the same coin group
+    ev("SOL", 2), ev("SOL", 6, { live: { net: -3, hours: 1, wait: 0 } }),
+    ...["A1", "A2", "A3", "A4", "A5", "A6"].map(s => ev(s, 1)),
+    ev("X", 1, { group: "momentum-off" }), ev("Y", 1, { live: null })
+  ]);
+  // 0.16 of the account each: the fifth long passes 60%, so the sixth is refused.
+  assert.deepEqual(r.refused, { "coin group full": 1, "too much on one side": 4, "coin already open": 1 });
+  assert.deepEqual(r.taken.map(e => e.t / HOUR), [0, 0, 1, 1, 6]);
+  assert.equal(r.sum, 4 - 3);
+  assert.equal(r.drop, 3);
+});
+
+test("packed candles come back unchanged", () => {
+  const c = [{ time: 1798015851490, open: 1.5, high: 2, low: 1, close: 0.00001234, volume: 9e9 }, { time: 2, open: 1, high: 1, low: 1, close: 1, volume: 0 }];
+  assert.deepEqual(unpack(pack(c)), c);
 });

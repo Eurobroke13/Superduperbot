@@ -178,6 +178,7 @@ app.get("/pnl", async (_, res) => {
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
+    text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue + totalRealized - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;
@@ -262,6 +263,7 @@ app.get("/PNL", async (_, res) => {
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
+    text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue + totalRealized - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;

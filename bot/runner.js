@@ -22,13 +22,15 @@ import {
   fetchAllContracts,
   fetchAllTickers,
   fetchCandles,
-  fetchCryptoPanicNews,
   fetchFundingRate,
   fetchLunarCrush,
   fetchOpenInterestHistory,
   getApiHealth
 } from "./market-data.js";
 import { atr } from "./indicators.js";
+import { refreshNews } from "./news.js";
+import { compareServices } from "./service-sync.js";
+import { checkPosition } from "./position-check.js";
 import { detectRegime } from "./regime.js";
 import {
   analyzeRange,
@@ -46,6 +48,7 @@ import {
 import { loadTodayTrades } from "../trade-store.js";
 import { insertDecisionLog } from "../state-store.js";
 import {
+  certainRefusal,
   checkDCA,
   checkTranches,
   openPositionGradual
@@ -132,7 +135,6 @@ export {
 };
 
 const DECISION_LOG_LIMIT = 150;
-const FAST_SCAN = process.env.FAST_SCAN_MODE === "true";
 // Regime hysteresis — see applyRegimeHysteresis in runner-utils.js.
 const REGIME_CONFIRMATIONS = Number(process.env.REGIME_CONFIRMATIONS || 2);
 const REGIME_MIN_DWELL_MS = Number(process.env.REGIME_MIN_DWELL_MINUTES || 240) * 60 * 1000;
@@ -140,10 +142,11 @@ const REGIME_MIN_DWELL_MS = Number(process.env.REGIME_MIN_DWELL_MINUTES || 240) 
 // vote to call a direction at all. 0.0015 = 0.15%.
 const REGIME_H1_SEPARATION_PCT = Number(process.env.REGIME_H1_SEPARATION_PCT || 0.0015);
 
-const CLAUDE_SETUP_COOLDOWN_MS = 20 * 60 * 1000;
-const CLAUDE_SETUP_MAX_AGE_MS = 45 * 60 * 1000;
+// How long a verdict stands for the SAME setup, for both services. Scores come from
+// closed 1h candles, so a "no" would only be repeated until the next one.
+const CLAUDE_APPROVAL_VALID_MS = 20 * 60 * 1000;
+const CLAUDE_REJECTION_VALID_MS = 60 * 60 * 1000;
 const CLAUDE_CACHE_RETENTION_MS = 24 * 60 * 60 * 1000;
-const VOLATILITY_FLAG_RETENTION_MS = 30 * 60 * 1000;
 const CONTEXT_ONLY_SIGNALS = new Set([
   "TK-bull",
   "chikou-bull",
@@ -227,9 +230,7 @@ function shouldSkipClaude(candidate, state) {
   const age = Date.now() - cache.ts;
   const sameSetup = cache.fingerprint === getSetupFingerprint(candidate);
 
-  if (age > CLAUDE_SETUP_MAX_AGE_MS) return false;
-  if (sameSetup && age < CLAUDE_SETUP_COOLDOWN_MS) return true;
-  return false;
+  return sameSetup && age < (cache.approved ? CLAUDE_APPROVAL_VALID_MS : CLAUDE_REJECTION_VALID_MS);
 }
 
 function pruneClaudeValidationCache(state) {
@@ -240,14 +241,6 @@ function pruneClaudeValidationCache(state) {
   }
 }
 
-function pruneVolatilityFlags(state) {
-  if (!state.volatilityFlags) return;
-  const cutoff = Date.now() - VOLATILITY_FLAG_RETENTION_MS;
-  for (const [symbol, flag] of Object.entries(state.volatilityFlags)) {
-    if (!flag?.ts || flag.ts < cutoff) delete state.volatilityFlags[symbol];
-  }
-}
-
 export async function runBot(env, deps) {
   const {
     loadState,
@@ -255,7 +248,7 @@ export async function runBot(env, deps) {
     printPortfolioSummary
   } = deps;
 
-  console.log("=== BOT RUN ===", new Date().toISOString());
+  console.log("=== BOT RUN ===", new Date().toISOString(), `(${env.BOT_SERVICE || "main"})`);
   let state;
   try {
     state = await loadState(env);
@@ -268,6 +261,7 @@ export async function runBot(env, deps) {
   state.lastRunAt = new Date().toISOString();
   ensureEntryPolicyState(state);
 
+  await compareServices(state, env, { sendTelegram: deps.sendTelegram });
   await checkAllExits(env, state, deps);
   await processPendingEntries(env, state, deps);
 
@@ -286,14 +280,10 @@ export async function runBot(env, deps) {
     // Injectable seam for tests; real runs use phaseRegimeAndExits.
     const _runPhaseRegime = deps._phaseRegimeAndExits ?? phaseRegimeAndExits;
 
-    if (!FAST_SCAN) {
-      // Refresh regime every run unless it was just refreshed (e.g. tests pre-set it).
-      // Always refresh if no regime cached yet (first run).
-      if (!regimeFresh || !state.lastRegime) {
-        await _runPhaseRegime(env, state, deps);
-      }
-    } else {
-      await phaseExitsOnly(env, state, deps);
+    // Whichever service gets here first refreshes the label (and the news); the
+    // other one then uses it.
+    if (!regimeFresh || !state.lastRegime) {
+      await _runPhaseRegime(env, state, deps);
     }
     await phaseScan(env, state, 0, 1.0, deps);
   } catch (err) {
@@ -374,6 +364,14 @@ async function processPendingEntries(env, state, deps) {
       continue;
     }
 
+    if ((state.newsBlocked || []).includes(symbol.replace("-USDT-SWAP", ""))) {
+      delete state.pendingLimits[symbol];
+      delete state.decayingLimits[symbol];
+      delete state.pendingRetests[symbol];
+      console.log(`[${symbol}] Waiting order cancelled: bad news about this coin`);
+      continue;
+    }
+
     try {
       const isMrLimit = state.pendingLimits[symbol]?.kind === "mr-edge";
       const candles = await _fetchCandles(symbol, "15m", 8);
@@ -421,28 +419,12 @@ async function processPendingEntries(env, state, deps) {
   }
 }
 
-async function phaseExitsOnly(env, state, deps) {
-  void env;
-  void deps;
-  if (!state.lastRegime) {
-    console.warn("[FAST] No regime cached yet - skipped phase 0 refresh.");
-    return;
-  }
-
-  // checkAllExits() already ran at the top of runBot().
-  // Fast scans skip BTC daily regime refresh and news Claude work here.
-  console.log(
-    `[FAST] Using cached regime ${state.lastRegime.label} | ` +
-    `Exits already processed:${state.lastExitCount || 0}`
-  );
-}
-
 async function checkAllExits(env, state, deps) {
   const {
     claudeBatchAnalysis,
     notifyTrade,
     updateCoinHistory,
-    updateDynamicWeights,
+    updateDynamicWeights = () => {},
     updateRegimeStats,
     _fetchCandles = fetchCandles,
     _fetchAllTickers = fetchAllTickers
@@ -558,10 +540,29 @@ async function checkAllExits(env, state, deps) {
           positionsToClose.push({ ...pos, exitPrice: price, exitReason: "fully-partialed" });
         }
       }
+
+      // Stops and targets come first; then: do the indicators still agree?
+      if (!positionsToClose.some(p => p.symbol === symbol)) {
+        const exitReason = await checkPosition(pos, { _fetchCandles });
+        if (exitReason) positionsToClose.push({ ...pos, exitPrice: price, exitReason });
+      }
     } catch (err) {
       console.error(`[EXIT ${symbol}]`, err.message);
     }
   }
+
+  // Recompute the decay-weighted signal/setup stats EVERY run, not only when a
+  // trade closes. updateDynamicWeights was previously called ONLY inside
+  // closePosition, so in a no-trade deadlock `state.signalStats.effN` never
+  // refreshed — the decayed WR fixes (#65 decay fallback, #66 decWinRate display)
+  // stayed frozen at the stale pre-fix value (eff==n), Claude kept AUTO-REJECTing
+  // bear shorts on it, and that prevented the very trades that would have
+  // refreshed it. Running it per-run lets the 10-day decay progress with wall
+  // time so stale signals fade to `thin` even while the bot is idle — which is
+  // what actually breaks the freeze once #65/#66 are deployed.
+  // Must stay ABOVE the early return below: until Dec 2026 it sat under it and
+  // so never ran on a run without a close.
+  updateDynamicWeights(state);
 
   state.lastExitCount = positionsToClose.length;
   if (positionsToClose.length === 0) return;
@@ -603,17 +604,6 @@ async function checkAllExits(env, state, deps) {
       }
     }
   }
-
-  // Recompute the decay-weighted signal/setup stats EVERY run, not only when a
-  // trade closes. updateDynamicWeights was previously called ONLY inside
-  // closePosition, so in a no-trade deadlock `state.signalStats.effN` never
-  // refreshed — the decayed WR fixes (#65 decay fallback, #66 decWinRate display)
-  // stayed frozen at the stale pre-fix value (eff==n), Claude kept AUTO-REJECTing
-  // bear shorts on it, and that prevented the very trades that would have
-  // refreshed it. Running it per-run lets the 10-day decay progress with wall
-  // time so stale signals fade to `thin` even while the bot is idle — which is
-  // what actually breaks the freeze once #65/#66 are deployed.
-  updateDynamicWeights(state);
 }
 
 function checkHardExitFromLivePrice(pos, price) {
@@ -631,7 +621,7 @@ function checkHardExitFromLivePrice(pos, price) {
 }
 
 async function phaseRegimeAndExits(env, state, deps) {
-  const { claudeBatchAnalysis, sendRegimeChangeAlert } = deps;
+  const { sendRegimeChangeAlert, sendTelegram, _fetchAllContracts = fetchAllContracts } = deps;
 
   const btcDaily = await fetchCandles("BTC-USDT-SWAP", "1d", 500);
   if (!btcDaily || btcDaily.length < 200) {
@@ -756,35 +746,10 @@ async function phaseRegimeAndExits(env, state, deps) {
     await sendRegimeChangeAlert(env, state, prevLabel, regime, tightenedSymbols);
   }
 
-  const newsResult = await fetchCryptoPanicNews(state);
-  state.newsBlocked = newsResult.blockedCoins;
-  state.newsBoosted = newsResult.boostedCoins;
-  state.newsHeadlines = newsResult.headlines;
-  state.newsNeedsClaude = newsResult.needsClaude;
+  const contracts = await _fetchAllContracts();
+  await refreshNews(state, (contracts || []).map(c => c.replace("-USDT-SWAP", "")), { sendTelegram, env });
 
-  if (newsResult.needsClaude && !FAST_SCAN) {
-    try {
-      const claudeResult = await claudeBatchAnalysis({
-        headlines: newsResult.headlines,
-        candidatesToValidate: [],
-        positionsToClose: [],
-        regime,
-        env,
-        state
-      });
-
-      if (claudeResult.newsBlocked.length > 0) {
-        state.newsBlocked = [...new Set([...state.newsBlocked, ...claudeResult.newsBlocked])];
-      }
-      if (claudeResult.newsBoosted.length > 0) {
-        state.newsBoosted = [...new Set([...state.newsBoosted, ...claudeResult.newsBoosted])];
-      }
-    } catch (err) {
-      console.error("[NEWS BATCH]", err.message);
-    }
-  }
-
-  console.log(`[PHASE 0] Regime:${regime.label} | Exits:${state.lastExitCount || 0} | News blocked:${state.newsBlocked.length} boosted:${state.newsBoosted.length}`);
+  console.log(`[PHASE 0] Regime:${regime.label} | Exits:${state.lastExitCount || 0} | News blocked:${state.newsBlocked.length}`);
 }
 
 async function phaseScan(env, state, startFrac, endFrac, deps) {
@@ -818,7 +783,6 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   }
 
   pruneClaudeValidationCache(state);
-  pruneVolatilityFlags(state);
 
   const scanSummary = {
     ranAt: new Date().toISOString(),
@@ -980,13 +944,7 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
 
   const effectiveStart = offset;
   const effectiveEnd   = offset + maxSymbolsPerRun;
-  const flagged = Object.keys(state.volatilityFlags || {});
-  const batch = !FAST_SCAN
-    ? [
-        ...flagged.filter(symbol => rawBatch.includes(symbol)),
-        ...rawBatch.filter(symbol => !flagged.includes(symbol))
-      ]
-    : rawBatch;
+  const batch = rawBatch;
   scanSummary.batchScanned = batch.length;
   scanSummary.contractUniverse = rankedTradeable.length;
   scanSummary.newsBlockedCount = blocked.length;
@@ -1064,21 +1022,6 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
       c.score += getWeight("news-boost", state);
       c.reasons.push("news-boost");
     }
-  }
-
-  if (FAST_SCAN) {
-    if (!state.volatilityFlags) state.volatilityFlags = {};
-    for (const c of candidates) {
-      if ((c.atrPct || 0) > 0.008) {
-        state.volatilityFlags[c.symbol] = {
-          ts: Date.now(),
-          reason: "atr-spike",
-          score: roundValue(c.score, 3)
-        };
-        console.log(`[FAST] Volatility flag: ${c.symbol} atrPct=${((c.atrPct || 0) * 100).toFixed(2)}%`);
-      }
-    }
-    pruneVolatilityFlags(state);
   }
 
   if (timeFilter.scoreAdjustment !== 0) {
@@ -1398,44 +1341,6 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     }
   }
 
-  if (FAST_SCAN) {
-    for (const c of [...autoList, ...claudeList]) {
-      const cachedApproved = c.approvalType === "claude-cached";
-      const canOpen = cachedApproved || autoApproveFn(c, regime);
-      const approvalType = cachedApproved ? "claude-cached" : "auto-fast";
-      if (canOpen) {
-        const staged = await _stageCandidateEntry(c, approvalType, state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
-        if (staged) {
-          finalizeDecision(c, stagedOutcome(staged), null, { approvalType });
-        } else {
-          finalizeDecision(c, "skipped", "entry-not-staged", { approvalType });
-        }
-      } else {
-        finalizeDecision(c, "rejected", c.score >= claudeThreshold ? "claude-skipped-fast-mode" : "auto-approval-blocked", {
-          approvalType
-        });
-      }
-    }
-    scanSummary.liveHealth = calculateRecentLiveHealth(state, 100);
-    scanSummary.baseline = LIVE_BASELINE;
-    state.lastScanSummary = scanSummary;
-
-    const blockedSummary = Object.entries(scanSummary.blockedByReason)
-      .map(([reason, count]) => `${reason}:${count}`)
-      .join(", ");
-    const openedSummary = Object.entries(scanSummary.openedBySetup)
-      .map(([setup, count]) => `${setup}:${count}`)
-      .join(", ");
-
-    console.log(`[SCAN] FAST Qualified:${qualified.length} Auto:${autoList.length} ClaudeBypassed:${claudeList.length}`);
-    console.log(
-      `[SCAN SUMMARY] scored:${scanSummary.candidatesScored}/${scanSummary.batchScanned} ` +
-      `qualified:${scanSummary.candidatesQualified} opened:${scanSummary.openedCount} queued:${scanSummary.queuedCount} ` +
-      `blocked:${blockedSummary || "none"} | openedBySetup:${openedSummary || "none"}`
-    );
-    return;
-  }
-
   for (const c of autoList) {
     const approvalType = c.approvalType || "auto";
     if (approvalType === "claude-cached" || autoApproveFn(c, regime)) {
@@ -1471,6 +1376,12 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   // Pre-filter claudeList through structural gates before spending Claude budget
   const preFiltered = [];
   for (const c of claudeList) {
+    const refusal = certainRefusal(c, state, livePrices, env, sendTelegram);
+    if (refusal) {
+      console.log(`[${c.symbol}] Not asking Claude, the trade could not open anyway: ${refusal}`);
+      finalizeDecision(c, "rejected", `pre-claude:${refusal}`);
+      continue;
+    }
     const check = applyEntryFilters(c);
     if (check.action === "block") {
       console.log(`[${c.symbol}] Pre-filtered before Claude: ${check.reason}`);
