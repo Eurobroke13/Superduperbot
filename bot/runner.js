@@ -265,7 +265,7 @@ export async function runBot(env, deps) {
   ensureEntryPolicyState(state);
 
   await compareServices(state, env, { sendTelegram: deps.sendTelegram });
-  await checkAllExits(env, state, deps);
+  const livePrices = await checkAllExits(env, state, deps);
   await processPendingEntries(env, state, deps);
 
   // Single-pass: regime refresh + full scan every run.
@@ -323,7 +323,7 @@ export async function runBot(env, deps) {
   }
 
   await saveState(env, state);
-  printPortfolioSummary(state);
+  printPortfolioSummary(state, livePrices);
 }
 
 async function processPendingEntries(env, state, deps) {
@@ -485,7 +485,7 @@ async function checkAllExits(env, state, deps) {
       }
 
       await checkTranches(pos, price, state, { notifyTrade, env });
-      await checkDCA(pos, price, atrVal, state, env, { notifyTrade });
+      await checkDCA(pos, price, atrVal, state, env, { notifyTrade, livePrices });
 
       // ── Fix 1: mean-reversion custom exit ──
       // (positions with an mrPlan are handled inside checkGraduatedExit)
@@ -568,7 +568,7 @@ async function checkAllExits(env, state, deps) {
   updateDynamicWeights(state);
 
   state.lastExitCount = positionsToClose.length;
-  if (positionsToClose.length === 0) return;
+  if (positionsToClose.length === 0) return livePrices;
 
   const regime = state.lastRegime || { label: "unknown", hmmLabel: "?", piCycle: "?", markovProb: 0 };
 
@@ -607,6 +607,7 @@ async function checkAllExits(env, state, deps) {
       }
     }
   }
+  return livePrices;
 }
 
 function checkHardExitFromLivePrice(pos, price) {

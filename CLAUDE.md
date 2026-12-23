@@ -483,6 +483,12 @@ blocked) leaned the WRONG way. Score 8+ was the worst band (-$2.05) and gets the
   existing indicators further; a new source of information is needed.
 - **Fixed 23 Dec:** "half size" (learning phase, confluence override) was erased by the 10% cap, so the first learning
   trades opened at FULL size; the EMA-distance penalty was taken twice (score 1.6 instead of 3.6).
+- **Third run (23 Dec, section 12): none of the five sideways strategies passed.** Trending alone -$0.16 (today's exits)
+  and +$0.01 (looser stop); strong/weak 7d -$0.15, 28d -$0.67, fade 1d +$0.12 a day. Nothing went live.
+- **Indicators by market:** of the 64 with results in both years, 38 kept the same sign (32 expected by pure luck).
+- **Leverage is capped at 4x for every trade** (`MAX_LEVERAGE`, the user's decision, 23 Dec). Positions opened before keep
+  what they had. The balance line in the logs now includes open gains and losses; `/pnl` no longer counts realized
+  profit twice in "Return".
 - **Sideways must be traded (the user's decision), with its OWN strategy, not the paused one.** Candidates are in research
   section 12: coins trending by themselves while BTC is flat; daily strong-vs-weak baskets (follow 7d, follow 28d, fade
   1d). Fixed beforehand: only one that says MAKES MONEY goes live, on both services.
