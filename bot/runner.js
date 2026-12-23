@@ -108,6 +108,7 @@ import {
 } from "./runner-utils.js";
 import { getRecalibrationState } from "../coin-memory.js";
 import { getApprovalStats } from "./stats.js";
+import { noteBudgetReached } from "./claude-alerts.js";
 export {
   applyBearShort15m,
   applyBullTrend15m,
@@ -1462,6 +1463,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   } else if (spendMode === "warning") {
     const pct = MONTHLY_BUDGET_USD > 0 ? ((claudeSpend / MONTHLY_BUDGET_USD) * 100).toFixed(0) : "?";
     console.warn(`[CLAUDE] Budget at ${pct}% ($${claudeSpend.toFixed(2)}/$${MONTHLY_BUDGET_USD}) — switching to auto-only`);
+  }
+  if (spendMode !== "normal") {
+    await noteBudgetReached(state, env, claudeSpend, MONTHLY_BUDGET_USD, { send: sendTelegram });
   }
 
   // Pre-filter claudeList through structural gates before spending Claude budget

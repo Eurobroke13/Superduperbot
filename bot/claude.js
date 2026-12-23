@@ -1,5 +1,6 @@
 import { ANTHROPIC_API, CLAUDE_MODEL, MONTHLY_BUDGET_USD } from "./config.js";
 import { estimateMonthlySpend } from "./stats.js";
+import { noteClaudeFailure, noteClaudeSuccess } from "./claude-alerts.js";
 
 // A stalled request with no timeout can park the whole run forever (this
 // wedged the fast-scan cron for 8+ hours on 2026-07-02). 120s covers the
@@ -41,7 +42,7 @@ function trackUsage(state, data) {
   console.log(`[CLAUDE] #${state.tokenUsage.calls} +${u.input_tokens || 0}in +${u.output_tokens || 0}out | $${spend.toFixed(2)}/$${MONTHLY_BUDGET_USD}`);
 }
 
-async function callClaudeBudgeted(prompt, env, state, maxTokens = 500) {
+async function requestJson(prompt, env, state, maxTokens = 500) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("No ANTHROPIC_API_KEY");
   initTokenUsage(state);
   if (!checkBudget(state)) throw new Error("Claude budget exhausted");
@@ -100,7 +101,7 @@ function extractJsonObject(raw) {
   return "{}";
 }
 
-async function callClaudePlaintext(prompt, env, state, maxTokens = 500) {
+async function requestPlaintext(prompt, env, state, maxTokens = 500) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("No ANTHROPIC_API_KEY");
   initTokenUsage(state);
   if (!checkBudget(state)) throw new Error("Claude budget exhausted");
@@ -138,5 +139,26 @@ async function callClaudePlaintext(prompt, env, state, maxTokens = 500) {
   trackUsage(state, data);
   return data.content.map(b => b.text || "").join("").trim();
 }
+
+// Tell the owner on Telegram when Claude stops (or resumes) answering. The error
+// is always rethrown: callers still fail safe exactly as before.
+function withAlerts(request) {
+  return async (prompt, env, state, maxTokens) => {
+    let result;
+    try {
+      result = await request(prompt, env, state, maxTokens);
+    } catch (err) {
+      if (env.ANTHROPIC_API_KEY && err.message !== "Claude budget exhausted") {
+        await noteClaudeFailure(state, env, err);
+      }
+      throw err;
+    }
+    await noteClaudeSuccess(state, env);
+    return result;
+  };
+}
+
+const callClaudeBudgeted = withAlerts(requestJson);
+const callClaudePlaintext = withAlerts(requestPlaintext);
 
 export { callClaudeBudgeted, callClaudePlaintext };
