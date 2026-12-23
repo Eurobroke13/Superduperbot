@@ -91,7 +91,9 @@ export function applyEntryFilters(candidate, config = {}) {
     };
   }
 
-  if (gate.adjustedScore !== (filtered.adjustedScore ?? filtered.score)) {
+  // Runs twice on the same candidate (before the approval step and again at entry):
+  // re-check the block, but take the penalty off the score only once.
+  if (!candidate._emaDistancePenalty && gate.adjustedScore !== (filtered.adjustedScore ?? filtered.score)) {
     filtered.adjustedScore = Math.round(gate.adjustedScore * 10) / 10;
     filtered.reasons = [...(filtered.reasons || []), gate.reason];
     filtered._emaDistancePenalty = gate.reason;

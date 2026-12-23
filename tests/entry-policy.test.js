@@ -406,3 +406,13 @@ test("tickPendingLimit fills and cancels pending limits", () => {
   assert.equal(cancelled.action, "cancel");
   assert.equal(cancelled.reason, "expired");
 });
+
+test("applyEntryFilters takes the distance penalty only once, but still re-checks the block", () => {
+  const c = { signal: "long", setupType: "trend", score: 7, price: 101.6, ema21: 100, atrVal: 1, reasons: ["trend-vs-overbought"] };
+  const once = applyEntryFilters(c).candidate;
+  assert.ok(once.adjustedScore < 7);
+  const twice = applyEntryFilters(once).candidate;
+  assert.equal(twice.adjustedScore, once.adjustedScore);
+  assert.equal(twice.reasons.length, once.reasons.length);
+  assert.equal(applyEntryFilters({ ...once, price: 104 }).action, "block");
+});

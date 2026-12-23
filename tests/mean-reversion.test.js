@@ -491,6 +491,8 @@ test("runBot: with no track record a fixed rule decides at half size, without Cl
   assert.equal(w.asked, 0);
   const pos = w.state.positions[SYM];
   assert.equal(pos?.approvalType, "learning", lastReason(w));
+  // Really half size: planned total 5% of the account instead of 10%, first fill 40% of it.
+  near(pos.notional, 10000 * 0.10 * 0.5 * 0.4, 1);
 
   const few = start({ reasons: ["h4-bull", "volume", "time(+0.2)"] });
   await few.run();

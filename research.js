@@ -514,6 +514,19 @@ export async function collect(packed, labels, btc15, log = () => {}) {
         push(name, cand, { today: r.net }, r);
       }
 
+      // Sideways idea: Bitcoin is flat, but this coin trends by itself. Scored and
+      // gated exactly as a bull/bear trade, using the coin's own direction.
+      if (label === "sideways" && free("own")) {
+        const own = compute4hBias(win4.slice(-60), { ema });
+        if (own !== "sideways" && own === compute4hBias(win.slice(-60), { ema, separationPct: 0.0015 })) {
+          const o = scoreFromData(sym, win, win4, { label: own }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
+          if (o && gate(o, own) === "trend") {
+            const today = simTrend(o, future);
+            push("own", o, { today: today.net, beTp: simTrend(o, future, { beAt: "tp1" }).net }, today);
+          }
+        }
+      }
+
       const cand = scoreFromData(sym, win, win4, { label }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
       const group = cand && gate(cand, label);
       if (!group || !free(group)) continue;
@@ -631,6 +644,55 @@ export function weeklyStrength(packed, from, to, lookbackDays, share = 0.2) {
   return out;
 }
 
+/**
+ * Sideways ideas that do not need the market to move. Every day at 00:00 UTC, if
+ * the label is sideways: rank the coins, hold the top and bottom 20% in equal
+ * amounts against each other until the next day; otherwise hold nothing.
+ *   follow  long the strongest, short the weakest
+ *   fade    the opposite: bet that yesterday's extremes come back
+ * One result per sideways day, per $1,000 in total. Costs are charged on what is
+ * really bought and sold; leaving is charged to the day before.
+ */
+export function sidewaysBasket(packed, labels, from, to, { lookbackDays, fade = false, share = 0.2 }) {
+  const DAY = 24 * HOUR, COST = TAKER + SLIP;
+  const closes = new Map();
+  for (const [sym, a] of packed) {
+    const m = new Map();
+    for (let o = 0; o < a.length; o += 6) if ((a[o] + BAR) % DAY === 0) m.set(a[o] + BAR, a[o + 4]);
+    closes.set(sym, m);
+  }
+  const out = [];
+  let held = new Map();
+  const trade = (next) => {
+    let moved = 0;
+    for (const sym of new Set([...held.keys(), ...next.keys()])) moved += Math.abs((next.get(sym) || 0) - (held.get(sym) || 0));
+    held = next;
+    return moved * COST * 100;
+  };
+  for (let T = Math.ceil(from / DAY) * DAY; T + DAY <= to; T += DAY) {
+    const rows = [];
+    if (labels.get(T)?.fixed === "sideways") {
+      for (const [sym, m] of closes) {
+        const past = m.get(T - lookbackDays * DAY), now = m.get(T), next = m.get(T + DAY);
+        if (past && now && next) rows.push([sym, now / past - 1, next / now - 1]);
+      }
+    }
+    if (rows.length < 15) {
+      if (held.size) out.at(-1).v -= trade(new Map());
+      continue;
+    }
+    rows.sort((a, b) => a[1] - b[1]);
+    const k = Math.floor(rows.length * share);
+    const target = new Map(), w = (fade ? -1 : 1) / (2 * k);
+    let gross = 0;
+    for (const x of rows.slice(-k)) { target.set(x[0], w); gross += w * x[2]; }
+    for (const x of rows.slice(0, k)) { target.set(x[0], -w); gross -= w * x[2]; }
+    out.push({ t: T, v: gross * 100 - trade(target) });
+  }
+  if (held.size) out.at(-1).v -= trade(new Map());
+  return out;
+}
+
 /** Does it make money at all? Same rule as above, compared with doing nothing. */
 export function versusZero(name, xs) {
   if (!xs.length) return [line(name, xs)];
@@ -652,7 +714,7 @@ export function cause(evs) {
   };
   const net = proven("base"), gross = proven("gross"), right = proven("right", 0.5);
   if (net === "BETTER") return "MAKES MONEY";
-  if (gross === "BETTER") return "FEES: a real edge, but the costs eat it";
+  if (gross === "BETTER") return "FEES: a real edge before costs, nothing proven after them";
   if (right === "BETTER") return "EXIT: enters in the right direction, then gives it back";
   if (right === "WORSE") return "ENTRY: enters in the wrong direction";
   return "NO EDGE: the entry is no better than a coin toss";
@@ -834,6 +896,14 @@ export function report(allEvents, allLabels, btc1h, all) {
   L.push(...diagnose(allEvents, cut));
   L.push("\n11. A SLOWER IDEA: each week buy the strongest 20% of coins, short the weakest 20% (both years, one line = one week)");
   for (const days of [7, 28]) if (all.weekly?.[days]) L.push(...versusZero(`strength over the last ${days} days`, all.weekly[days]));
+  L.push("\n12. A STRATEGY FOR SIDEWAYS MARKETS (both years)");
+  L.push("  Goes live only with MAKES MONEY: 60+ results, a range clear of zero, and a profit in both halves of the results.");
+  const own = allEvents.filter(e => e.group === "own");
+  L.push("\nCoins that trend by themselves while Bitcoin is flat");
+  L.push(...versusZero("today's exits", pick(own, "today")));
+  L.push(...versusZero("stop to entry only after the first target", pick(own, "beTp")));
+  L.push("\nStrong against weak coins, one line = one sideways day");
+  for (const [name, xs] of Object.entries(all.baskets || {})) L.push(...versusZero(name, xs));
   L.push("\n=== END OF RESEARCH ===");
   return L.join("\n");
 }
@@ -881,7 +951,12 @@ async function main() {
   const events = await collect(coins, labels, btc15, say);
   const text = report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
-    weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)]))
+    weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),
+    baskets: Object.fromEntries([
+      ["follow the last 7 days", { lookbackDays: 7 }],
+      ["follow the last 28 days", { lookbackDays: 28 }],
+      ["fade yesterday's extremes", { lookbackDays: 1, fade: true }]
+    ].map(([name, o]) => [name, sidewaysBasket(coins, labels, from, now, o)]))
   });
   status = text;
   for (const l of text.split("\n")) console.log(l);

@@ -475,6 +475,17 @@ blocked) leaned the WRONG way. Score 8+ was the worst band (-$2.05) and gets the
   history, and Claude's framework says DEFAULT = REJECT without one, so he refused all 6 candidates in 90 minutes and
   always would have. Until 50 positions have closed, a fixed rule decides (every gate passed + 3 real indicators), half
   size, max 2 per run, `approvalType: "learning"`, no Claude call. Never when `LIVE_MODE=true`.
+- **Second run (2 years, 23 Dec): NO indicator and NO play has a proven edge after costs.** Of 80 indicators none was bad
+  in both years or good in both years; most changes of sign are luck. Dropping the recent year's failures made the year
+  before WORSE. Position check: -$0.05 on the year before, so its +$0.28 did not repeat. Bear shorts: +$0.76 in the
+  account replay for 2026 but -$2.96 for 2025. Best lead, not proven: bull longs with stop to entry only at TP1 plus the
+  position check (+$1.83 in 2025, both halves positive, but coins picked today flatter past longs). Do not tune the
+  existing indicators further; a new source of information is needed.
+- **Fixed 23 Dec:** "half size" (learning phase, confluence override) was erased by the 10% cap, so the first learning
+  trades opened at FULL size; the EMA-distance penalty was taken twice (score 1.6 instead of 3.6).
+- **Sideways must be traded (the user's decision), with its OWN strategy, not the paused one.** Candidates are in research
+  section 12: coins trending by themselves while BTC is flat; daily strong-vs-weak baskets (follow 7d, follow 28d, fade
+  1d). Fixed beforehand: only one that says MAKES MONEY goes live, on both services.
 - **Research now covers 2 years.** Sections 1-7 run on the EARLIER year. 8: each play, with the cause (ENTRY / EXIT /
   FEES / NO EDGE, only when proven). 9: each indicator against other trades of the same market and direction, both years. 10: fixes chosen on the
   recent year, judged only on the earlier one. 11: weekly long-strongest / short-weakest portfolio.

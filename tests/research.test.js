@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOUR, cameBack, cause, diagnose, fetchHistory, firstMove, indicatorsOf, labelHours, pack, replayShared, simMr, simTrend, to4h, unpack, verdict, weekBootstrap, weeklyStrength } from "../research.js";
+import { HOUR, cameBack, cause, diagnose, fetchHistory, firstMove, indicatorsOf, labelHours, pack, replayShared, sidewaysBasket, simMr, simTrend, to4h, unpack, verdict, weekBootstrap, weeklyStrength } from "../research.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} !== ${b}`);
 const bar = (open, high, low, close) => ({ open, high, low, close });
@@ -162,4 +162,20 @@ test("weekly strength: market-neutral, charges costs, uses no future prices to r
   same.forEach(w => near(w.v, -0.16));
   const spread = weeklyStrength(new Map(Array.from({ length: 20 }, (_, i) => [`S${i}`, mk((i - 10) / 1000)])), from, 140 * DAY, 28);
   assert.ok(spread.every(w => w.v > 0));
+});
+
+test("sideways basket: only sideways days, neutral, real turnover, follow and fade are opposites", () => {
+  const DAY = 24 * HOUR, from = 10 * DAY, to = 16 * DAY;
+  const mk = (drift) => pack(Array.from({ length: 20 * 96 }, (_, i) => { const p = 100 * Math.exp(drift * i / 96); return { time: i * DAY / 96, open: p, high: p, low: p, close: p, volume: 1 }; }));
+  const coins = (f) => new Map(Array.from({ length: 20 }, (_, i) => [`S${i}`, mk(f(i))]));
+  const labels = new Map([10, 11, 12, 13, 14, 15].map(d => [d * DAY, { fixed: d === 12 ? "bull" : "sideways" }]));
+  const flat = sidewaysBasket(coins(() => 0.01), labels, from, to, { lookbackDays: 7 });
+  assert.deepEqual(flat.map(x => x.t / DAY), [10, 11, 13, 14, 15]);
+  // In on day 10, out after day 11, in again on 13, out at the end: $1 each way.
+  flat.forEach((x, i) => near(x.v, [-0.08, -0.08, -0.08, 0, -0.08][i]));
+  const spread = coins(i => (i - 10) / 100);
+  const follow = sidewaysBasket(spread, labels, from, to, { lookbackDays: 7 });
+  const fade = sidewaysBasket(spread, labels, from, to, { lookbackDays: 7, fade: true });
+  assert.ok(follow.every(x => x.v > 0) && fade.every(x => x.v < 0));
+  follow.forEach((x, i) => near(x.v + fade[i].v, 2 * flat[i].v));
 });
