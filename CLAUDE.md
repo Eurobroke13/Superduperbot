@@ -535,6 +535,27 @@ ratios is free at data.binance.vision.
 
 ---
 
+## Final Test Result and the Last Test (24 Dec 2026)
+
+- **Final test, 23 Dec: all three FAILED (STOP).** Test 1 -$0.14 a day; test 2 -$2.33 a trade (proven loss, 4,439 trades); test 3,
+  the learning bot, -$0.48 (every proposal -$0.69). Bear trades are a proven loser. The cheaper buy did not help, and exits
+  were no better than luck.
+- **The last test (`last-research.js`, `npm run research`; the previous tests are `npm run research:final3`):** the learning bot plus
+  RSI divergence (1h, timed on 15m, both swings at the same candles), limit orders (0.25 ATR better, 4 h, must trade through)
+  and monthly removal of plays and indicators with a proven loss, using closed trades only. Same pass rule. Two bots decide:
+  "the full bot", and "the bull-only bot" (the user's idea: keep the least bad strategy, bull trend longs, and improve its
+  entries: 1h picks the coin, 15m decides the moment: dip, turn, stop under the dip). The table of entry filters beside it gives leads only: with ten lines, one looks good by luck.
+- **Removing losers after seeing them always flatters.** On worthless random trades it turned -$0.69 into +$0.23 on the same
+  years and changed nothing on new ones. Those lines are labelled "flattering" and never decide.
+- **Lost in both years (23 Dec research):** sideways longs, bear trend shorts, breakout longs, momentum both ways, bull pullbacks,
+  bear liquidity-trap shorts. The live bots have not been changed for this yet.
+- **`REMOVED_SIGNALS` (live):** the scoring never read `SIGNAL_WEIGHTS`, so the June "kill list" (weight 0.0) removed nothing for
+  six months. This list does. It also drops `ribbon-h4-align-*` (counted the same fact twice, the user's idea against inflated
+  scores of 7+) and `4h-obv-div-bull` (bad in June, 2025 and 2026). Any older note saying "zeroed" was not true in practice.
+- 5m entries are not tested: no 5m history is stored. Only worth downloading if the 15m entry shows something.
+
+---
+
 ## Known Issues & History
 
 ### Reverted (tried, validated as harmful, removed — do NOT rebuild)
