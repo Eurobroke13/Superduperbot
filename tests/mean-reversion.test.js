@@ -9,7 +9,7 @@ process.env.MR_TRADING = "true"; // paused by default since the Dec 2026 researc
 process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@127.0.0.1:1/test";
 const { choppinessIndex } = await import("../bot/indicators.js");
 const mr = await import("../bot/mean-reversion.js");
-const { openPositionGradual, checkTranches, checkDCA } = await import("../bot/execution.js");
+const { openPositionGradual, checkDCA } = await import("../bot/execution.js");
 const { barExtremesSinceEntry, checkGraduatedExit, closePosition, executePartialClose } = await import("../bot/exits.js");
 const { queueEntry, tickMrLimit } = await import("../bot/entry-policy.js");
 const { mrStopTooTight } = await import("../bot/scoring.js");
@@ -90,9 +90,8 @@ test("MR opens in one go, sized by its multiplier, and never adds", async () => 
   near(pos.size, 6.5 * pos.leverage);
   near(state.cash, 10000 - 650 - pos.size * 100 * 0.0005);
   const before = { size: pos.size, sl: pos.sl };
-  await checkTranches(pos, 103, state);
   pos.openedAt = new Date(Date.now() - 5 * HOUR).toISOString();
-  await checkDCA(pos, 99, 1, state, null, { _fetchCandles: async () => assert.fail("DCA must not run") });
+  await checkDCA(pos, 99, state, null, { _fetchCandles: async () => assert.fail("DCA must not run") });
   assert.deepEqual({ size: pos.size, sl: pos.sl }, before);
 });
 
@@ -102,11 +101,11 @@ test("half size really is half size for MR", () => {
   near(state.positions["AAA-USDT-SWAP"].notional, 325);
 });
 
-test("other setups still scale in 40/35/25", () => {
+test("other setups open with two thirds and keep the rest for one cheaper buy", () => {
   const state = freshState();
   openPositionGradual(candidate({ setupType: "trend" }), state);
   const pos = state.positions["AAA-USDT-SWAP"];
-  near(pos.notional, 400);
+  near(pos.notional, 1000 * 2 / 3);
   assert.equal(pos.mrPlan, undefined);
   assert.equal(pos.singleEntry, false);
 });
@@ -128,12 +127,14 @@ test("cash and booked PnL agree to the cent over partial + full close", () => {
   assert.ok(state.trades.every(t => t.fees > 0 && t.pnl < t.grossPnl));
 });
 
-test("adding tranches keeps cash and PnL in agreement too", async () => {
+test("averaging down keeps cash and PnL in agreement too", async () => {
   const state = freshState();
   openPositionGradual(candidate({ setupType: "trend" }), state);
   const pos = state.positions["AAA-USDT-SWAP"];
-  await checkTranches(pos, 100.6, state);
-  await checkTranches(pos, 101.6, state);
+  pos.openedAt = new Date(Date.now() - 2 * HOUR).toISOString();
+  const up = Array.from({ length: 100 }, (_, i) => { const p = 80 + i * 0.2 + 0.4 * Math.sin(i); return { open: p, high: p + 0.3, low: p - 0.3, close: p, volume: 1000 }; });
+  await checkDCA(pos, 100 - pos.atrVal, state, null, { _fetchCandles: async () => up });
+  assert.equal(pos.dcaApplied, true);
   closePosition(pos.symbol, 103, "take-profit-full", pos, state, null, {});
   near(state.cash - 10000, state.trades[0].pnl, 1e-4);
 });
@@ -491,8 +492,8 @@ test("runBot: with no track record a fixed rule decides at half size, without Cl
   assert.equal(w.asked, 0);
   const pos = w.state.positions[SYM];
   assert.equal(pos?.approvalType, "learning", lastReason(w));
-  // Really half size: planned total 5% of the account instead of 10%, first fill 40% of it.
-  near(pos.notional, 10000 * 0.10 * 0.5 * 0.4, 1);
+  // Really half size: planned total 5% of the account instead of 10%, first fill two thirds of it.
+  near(pos.notional, 10000 * 0.10 * 0.5 * 2 / 3, 1);
 
   const few = start({ reasons: ["h4-bull", "volume", "time(+0.2)"] });
   await few.run();

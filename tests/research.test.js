@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOUR, cameBack, cause, diagnose, fetchHistory, firstMove, indicatorsOf, labelHours, pack, replayShared, sidewaysBasket, simMr, simTrend, to4h, unpack, verdict, weekBootstrap, weeklyStrength } from "../research.js";
+import { HOUR, cameBack, cause, diagnose, fetchHistory, fibRetrace, levelsNear, tradesReport, firstMove, indicatorsOf, labelHours, pack, replayShared, sidewaysBasket, simMr, simTrend, to4h, unpack, verdict, weekBootstrap, weeklyStrength } from "../research.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} !== ${b}`);
 const bar = (open, high, low, close) => ({ open, high, low, close });
@@ -178,4 +178,44 @@ test("sideways basket: only sideways days, neutral, real turnover, follow and fa
   const fade = sidewaysBasket(spread, labels, from, to, { lookbackDays: 7, fade: true });
   assert.ok(follow.every(x => x.v > 0) && fade.every(x => x.v < 0));
   follow.forEach((x, i) => near(x.v + fade[i].v, 2 * flat[i].v));
+});
+
+test("averaging down: two thirds first, the rest once when cheaper, stop unmoved, nothing added on the way up", () => {
+  const dip = [bar(100, 100.2, 99.8, 100), bar(100, 100, 99.8, 99.9), bar(99.9, 100, 99.8, 99.9), bar(99.9, 99.9, 98.8, 99), bar(99, 99, 97, 97.5)];
+  const r = simTrend(long(), dip, { avgDown: () => true });
+  const e = 100 * (1 + SLIP), a = 99 * (1 + SLIP), x = (e - 2) * (1 - SLIP);
+  assert.equal(r.averaged, true);
+  near(r.net, 100 * (2 / 3 * (x / e - 1 - 2 * FEE) + 1 / 3 * (x / a - 1 - 2 * FEE)), 1e-3);
+  assert.equal(simTrend(long(), dip, { avgDown: () => false }).averaged, false);
+  assert.equal(simTrend(long(), dip.slice(0, 4), { avgDown: () => true, check: () => true }).averaged, false);
+  const up = [bar(100, 101.8, 99.9, 101.7)];
+  near(simTrend(long(), up, { avgDown: () => true }).net, 100 * 2 / 3 * ((101.7 * (1 - SLIP)) / e - 1 - 2 * FEE), 1e-3);
+});
+
+test("fibonacci: share of the last move given back, only when the move points our way", () => {
+  const path = (ps) => ps.map(p => bar(p, p, p, p));
+  near(fibRetrace("long", path([100, 110, 105])), 0.5);
+  assert.equal(fibRetrace("short", path([100, 110, 105])), null);
+  near(fibRetrace("short", path([110, 100, 106])), 0.6);
+});
+
+test("levels: support behind a long, resistance in its way, mirrored for a short", () => {
+  const ps = [100, 99, 98, 97, 98, 99, 100, 101, 102, 101, 100, 99, 98, 99, 99.5];
+  const win = ps.map(p => bar(p, p, p, p));
+  const at = (o) => levelsNear({ price: 98.5, atrVal: 1, signal: "long", ...o }, win, []);
+  assert.deepEqual(at({}), { back: true, ahead: false });
+  assert.deepEqual(at({ signal: "short" }), { back: false, ahead: true });
+  assert.deepEqual(at({ price: 101.5 }), { back: false, ahead: true });
+});
+
+test("trade report ends with a plain pass or fail", () => {
+  const evs = (edge) => Array.from({ length: 900 }, (_, i) => {
+    const v = edge + Math.sin(i * 12.9898) * 1.5;
+    return { t: Date.parse("2025-01-05") + i * 19 * HOUR, regime: i % 3 ? "bull" : "bear", old: v - 0.1, once: v, now: v, averaged: i % 5 === 0, m15: i % 2 === 0, m30: i % 2 === 1, fib: i % 4 === 0, back: i % 3 === 0, ahead: i % 5 === 0, reason: "stop", after: i % 4 ? "early" : "right" };
+  });
+  const info = { coins: 1, from: Date.parse("2025-01-05"), to: Date.parse("2026-12-20") };
+  const good = tradesReport(evs(1), info);
+  assert.match(good, /TEST 2: PASSED/);
+  assert.match(good, /stop .*too early 75%.*→ TOO EARLY/);
+  assert.match(tradesReport(evs(0), info), /TEST 2: FAILED/);
 });

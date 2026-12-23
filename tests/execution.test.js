@@ -4,7 +4,7 @@
  *  - portfolioValue: cash + reserved notional + clamped unrealized PnL
  *  - openPositionGradual: sizing, MAX_POSITION_SHARE cap, leverage tiers (max 4x),
  *    circuit breaker, invalid-stop / cash-too-low guards, tranche plan
- *  - checkTranches: T2/T3 fills, cash accounting, SL NEVER LOOSENS
+ *  - checkDCA: one cheaper buy, never above the plan, stop never moves
  *  - checkDCA: early-return guards (no network)
  *
  * execution.js does not import db.js, so a plain static import works.
@@ -14,7 +14,7 @@ import test from "node:test";
 import {
   portfolioValue,
   openPositionGradual,
-  checkTranches,
+  averageDownCheck,
   checkDCA
 } from "../bot/execution.js";
 
@@ -89,18 +89,17 @@ test("portfolioValue - clamps unrealized loss at -notional", () => {
 
 // ───────────────────────── openPositionGradual ─────────────────────────
 
-test("openPositionGradual - opens long with tranche-1 (40%) cash deduction", () => {
+test("openPositionGradual - opens with two thirds of the planned size", () => {
   const state = freshState();
   const res = openPositionGradual(longCandidate(), state);
   assert.equal(res.opened, true);
   const pos = state.positions["TEST-USDT-SWAP"];
   assert.ok(pos, "position should exist");
   // riskAmount=300, slDist=5, size=60, notional=6000 -> capped to maxNotional=1000
-  // tranche1 = 40% of 1000 = 400
-  assert.equal(pos.notional, 400);
-  // 4x leverage → $1600 exposure × 0.05% taker = $0.80 entry fee
-  assert.ok(Math.abs(state.cash - (10000 - 400 - 0.8)) < 1e-9);
-  assert.ok(Math.abs(pos.entryFees - 0.8) < 1e-9);
+  const first = 1000 * 2 / 3, fee = first * 4 * 0.0005; // 4x leverage, 0.05% taker
+  assert.ok(Math.abs(pos.notional - first) < 1e-9);
+  assert.ok(Math.abs(state.cash - (10000 - first - fee)) < 1e-9);
+  assert.ok(Math.abs(pos.entryFees - fee) < 1e-9);
   assert.equal(pos.tranches.filledCount, 1);
   assert.equal(pos.tranches.plan.totalNotional, 1000);
 });
@@ -153,314 +152,90 @@ test("openPositionGradual - rejects when cash below tranche-1 need", () => {
     peakValue: 10000,
     positions: { OLD: { symbol: "OLD", direction: "long", entryPrice: 1, size: 1, notional: 9700 } }
   });
-  // currVal = 300 + 9700 = 10000; maxNotional = 1000; tranche1 = 400 > cash 300
+  // currVal = 300 + 9700 = 10000; maxNotional = 1000; first buy = 667 > cash 300
   const res = openPositionGradual(longCandidate(), state);
   assert.equal(res.opened, false);
   assert.equal(res.reason, "cash-too-low");
 });
 
-test("openPositionGradual - sets liquidation price and tranche triggers (long)", () => {
+test("openPositionGradual - liquidation price on the losing side", () => {
   const state = freshState();
-  openPositionGradual(longCandidate({ atrVal: 2 }), state);
-  const pos = state.positions["TEST-USDT-SWAP"];
-  // long liq below entry
-  assert.ok(pos.liquidationPrice < pos.entryPrice);
-  // T2 at +0.5 ATR, T3 at +1.5 ATR
-  assert.ok(Math.abs(pos.tranches.plan.tranche2.triggerPrice - 101) < 1e-9);
-  assert.ok(Math.abs(pos.tranches.plan.tranche3.triggerPrice - 103) < 1e-9);
+  openPositionGradual(longCandidate(), state);
+  assert.ok(state.positions["TEST-USDT-SWAP"].liquidationPrice < 100);
+  const other = freshState();
+  openPositionGradual(longCandidate({ signal: "short", sl: 105, tp: 70 }), other);
+  assert.ok(other.positions["TEST-USDT-SWAP"].liquidationPrice > 100);
 });
 
-test("openPositionGradual - short sets symmetric triggers", () => {
+// ───────────────────────── checkDCA ─────────────────────────
+
+const rising = (n = 100, from = 80, step = 0.2) => Array.from({ length: n }, (_, i) => {
+  const p = from + i * step + 0.4 * Math.sin(i);
+  return { open: p, high: p + 0.3, low: p - 0.3, close: p, volume: 1000 };
+});
+const mirror = (cs) => cs.map(c => ({ open: 200 - c.open, high: 200 - c.low, low: 200 - c.high, close: 200 - c.close, volume: c.volume }));
+function opened(signal = "long", hours = 2) {
   const state = freshState();
-  openPositionGradual(longCandidate({ signal: "short", price: 100, sl: 105, tp: 70, atrVal: 2 }), state);
+  openPositionGradual(longCandidate(signal === "long" ? {} : { signal: "short", sl: 105, tp: 70 }), state);
   const pos = state.positions["TEST-USDT-SWAP"];
-  assert.equal(pos.direction, "short");
-  assert.ok(pos.liquidationPrice > pos.entryPrice);
-  // short T2 at -0.5 ATR = 99, T3 at -1.5 ATR = 97
-  assert.ok(Math.abs(pos.tranches.plan.tranche2.triggerPrice - 99) < 1e-9);
-  assert.ok(Math.abs(pos.tranches.plan.tranche3.triggerPrice - 97) < 1e-9);
+  pos.openedAt = new Date(Date.now() - hours * 3600000).toISOString();
+  return { state, pos };
+}
+const good = { _fetchCandles: async () => rising() };
+const never = { _fetchCandles: async () => assert.fail("must not even look") };
+
+test("averageDownCheck - yes in a healthy trend, no when momentum and value are against it, both sides alike", () => {
+  assert.equal(averageDownCheck("long", rising(), 99).ok, true);
+  assert.equal(averageDownCheck("short", mirror(rising()), 101).ok, true);
+  assert.equal(averageDownCheck("short", rising(), 99).ok, false);
+  const falling = rising(100, 120, -0.2).map((c, i) => (i > 80 ? { ...c, close: c.close - (i - 80) * 0.3 } : c));
+  assert.match(averageDownCheck("long", falling, 94).reason, /against/);
+  assert.equal(averageDownCheck("long", rising(20), 99).ok, false);
 });
 
-// ───────────────────────── checkTranches ─────────────────────────
-
-function openLongPos(state) {
-  openPositionGradual(longCandidate({ atrVal: 2, score: 6 }), state);
-  return state.positions["TEST-USDT-SWAP"];
+for (const [signal, price, candles] of [["long", 98, rising()], ["short", 102, mirror(rising())]]) {
+  test(`checkDCA - ${signal}: one cheaper buy up to the plan, better average, same stop, targets follow`, async () => {
+    const { state, pos } = opened(signal);
+    const sl = pos.sl, cash = state.cash, told = [];
+    await checkDCA(pos, price, state, null, { _fetchCandles: async () => candles, notifyTrade: async (a, d) => told.push([a, d.added]) });
+    assert.equal(pos.dcaApplied, true);
+    assert.ok(Math.abs(pos.notional - 1000) < 1e-6, `${pos.notional}`);
+    assert.equal(pos.sl, sl, "a losing trade never gets a wider stop");
+    const avg = (100 * 2 + price) / 3, dir = signal === "long" ? 1 : -1;
+    assert.ok(Math.abs(pos.entryPrice - avg) < 1e-9);
+    assert.ok(Math.abs(pos.tpLevels.tp1.price - (avg + dir * 4)) < 1e-9);
+    assert.ok(cash - state.cash > 333);
+    assert.equal(told[0][0], "DCA");
+    await checkDCA(pos, price, state, null, never); // never twice
+  });
 }
 
-test("checkTranches - T2 fills at trigger, raises SL, never loosens", () => {
-  const state = freshState();
-  const pos = openLongPos(state);
-  const slBefore = pos.sl;
-  const cashBefore = state.cash;
-  checkTranches(pos, pos.tranches.plan.tranche2.triggerPrice, state);
-  assert.equal(pos.tranches.plan.tranche2.filled, true);
-  assert.equal(pos.tranches.filledCount, 2);
-  assert.ok(state.cash < cashBefore, "cash should be deducted for T2");
-  assert.ok(pos.sl >= slBefore, "SL must not loosen on T2 fill");
-  // long SL raised to at least tranche1 entry price
-  assert.ok(pos.sl >= pos.tranches.plan.tranche1.price - 1e-9);
-});
-
-test("checkTranches - T2 does NOT fill when cash insufficient", () => {
-  const state = freshState();
-  const pos = openLongPos(state);
-  state.cash = 1; // can't afford T2
-  const sizeBefore = pos.size;
-  checkTranches(pos, pos.tranches.plan.tranche2.triggerPrice, state);
-  assert.equal(pos.tranches.plan.tranche2.filled, false);
-  assert.equal(pos.size, sizeBefore, "size unchanged when T2 can't fill");
-});
-
-test("checkTranches - T3 only fills after T2 and tightens SL further", () => {
-  const state = freshState();
-  const pos = openLongPos(state);
-  // Fill T2 first
-  checkTranches(pos, pos.tranches.plan.tranche2.triggerPrice, state);
-  const slAfterT2 = pos.sl;
-  // Now T3
-  checkTranches(pos, pos.tranches.plan.tranche3.triggerPrice, state);
-  assert.equal(pos.tranches.plan.tranche3.filled, true);
-  assert.equal(pos.tranches.filledCount, 3);
-  assert.ok(pos.sl >= slAfterT2, "SL must not loosen on T3 fill");
-});
-
-test("checkTranches - SL never loosens across a full long scale-in walk", () => {
-  const state = freshState();
-  const pos = openLongPos(state);
-  let prev = pos.sl;
-  for (const price of [100.5, 101, 102, 103, 104, 102]) {
-    checkTranches(pos, price, state);
-    assert.ok(pos.sl >= prev - 1e-9, `SL loosened at ${price}: ${pos.sl} < ${prev}`);
-    prev = pos.sl;
+test("checkDCA - never adds to a winner, near the entry, near the stop, too soon, or after a target", async () => {
+  for (const price of [103, 110, 100, 99, 96.5, 95.5]) {
+    const { state, pos } = opened();
+    await checkDCA(pos, price, state, null, never);
+    assert.equal(pos.dcaApplied, false, `at ${price}`);
   }
+  const young = opened("long", 0.5);
+  await checkDCA(young.pos, 98, young.state, null, never);
+  const banked = opened();
+  banked.pos.tpLevels.tp1.hit = true;
+  await checkDCA(banked.pos, 98, banked.state, null, never);
 });
 
-test("checkTranches - no-op when position has no tranches", () => {
-  const state = freshState();
-  const pos = { direction: "long", sl: 95 };
-  assert.doesNotThrow(() => checkTranches(pos, 110, state));
+test("checkDCA - a position already at its planned size buys nothing; an old 40% one only adds half of itself", async () => {
+  const full = opened();
+  full.pos.notional = 1000;
+  await checkDCA(full.pos, 98, full.state, null, never);
+  const old = opened();
+  old.pos.notional = 400;
+  await checkDCA(old.pos, 98, old.state, null, good);
+  assert.equal(old.pos.notional, 600);
 });
 
-// ───────────────────────── checkDCA guards ─────────────────────────
-
-test("checkDCA - returns early if already applied (no mutation)", async () => {
-  const state = freshState();
-  const pos = { symbol: "X", direction: "long", entryPrice: 100, size: 10, notional: 500, dcaApplied: true, openedAt: new Date(Date.now() - 6 * 3600000).toISOString() };
-  await checkDCA(pos, 90, 2, state, null);
-  assert.equal(pos.dcaApplied, true);
-  assert.equal(state.cash, 10000); // untouched
-});
-
-test("checkDCA - returns early if position younger than 4h", async () => {
-  const state = freshState();
-  const pos = { symbol: "X", direction: "long", entryPrice: 100, size: 10, notional: 500, dcaApplied: false, openedAt: new Date(Date.now() - 1 * 3600000).toISOString() };
-  await checkDCA(pos, 90, 2, state, null);
+test("checkDCA - no cash, no buy", async () => {
+  const { state, pos } = opened();
+  state.cash = 1; state.peakValue = 0;
+  await checkDCA(pos, 98, state, null, good);
   assert.equal(pos.dcaApplied, false);
-  assert.equal(state.cash, 10000);
-});
-
-test("checkDCA - returns early when loss outside 0.7-2.5 ATR band", async () => {
-  const state = freshState();
-  const pos = { symbol: "X", direction: "long", entryPrice: 100, size: 10, notional: 500, dcaApplied: false, openedAt: new Date(Date.now() - 6 * 3600000).toISOString() };
-  // price == entry -> lossATRs = 0 < 0.7 -> early return, no fetch
-  await checkDCA(pos, 100, 2, state, null);
-  assert.equal(pos.dcaApplied, false);
-  assert.equal(state.cash, 10000);
-});
-
-// ── checkDCA SL floor (the RSR fix) ─────────────────────────────────────────────
-// These tests require injecting _fetchCandles so we don't hit the network.
-
-function makeDcaCandles() {
-  // 100 candles with enough RSI/MACD/VWAP data for confirmations to pass
-  // Rising candles so RSI < 40 is unlikely — we'll control confirmations
-  // via price relationship to VWAP/ichimoku, but the easiest approach is
-  // to supply candles that give >= 3 confirmations for a long DCA.
-  // Low RSI (oversold) + candles structured for macd.histogram > 0
-  return Array.from({ length: 100 }, (_, i) => ({
-    open:   90 + i * 0.05,
-    high:   90 + i * 0.05 + 0.5,
-    low:    90 + i * 0.05 - 0.5,
-    close:  90 + i * 0.05,
-    volume: 1000 + i
-  }));
-}
-
-test("checkDCA - SL is always at least 1 ATR below DCA price (long)", async () => {
-  // RSR scenario: cheap coin, DCA at 0.00014, ATR=0.000002
-  // Before fix: sl = blendedEntry - 2×ATR could be above DCA price
-  const atr = 0.000002;
-  const dcaPrice = 0.00014;
-  const entryPrice = 0.000155; // original entry, 0.75 ATR above dca (within 0.7–2.5 band)
-
-  const state = freshState(10000);
-  const pos = {
-    symbol: "RSR-USDT-SWAP",
-    direction: "long",
-    entryPrice,
-    size: 100000,
-    notional: 500,
-    dcaApplied: false,
-    atrVal: atr,
-    openedAt: new Date(Date.now() - 6 * 3600000).toISOString()
-  };
-
-  // Candles crafted so confirmations pass: last close > vwap-ish, rsi < 40
-  // Easier: use declining candles so rsiVal ends up < 40
-  const candles = Array.from({ length: 100 }, (_, i) => ({
-    open:   0.00020 - i * 0.000001,
-    high:   0.00020 - i * 0.000001 + 0.000001,
-    low:    0.00020 - i * 0.000001 - 0.000001,
-    close:  0.00020 - i * 0.000001,
-    volume: 1000
-  }));
-
-  await checkDCA(pos, dcaPrice, atr, state, null, {
-    _fetchCandles: async () => candles
-  });
-
-  if (pos.dcaApplied) {
-    // The critical invariant: SL must be at least 1 ATR below the DCA price
-    assert.ok(
-      pos.sl <= dcaPrice - atr,
-      `SL ${pos.sl} must be <= dcaPrice(${dcaPrice}) - 1×ATR(${atr}) = ${dcaPrice - atr}`
-    );
-  }
-  // If DCA didn't apply (not enough confirmations), the guard trivially holds
-});
-
-test("checkDCA - SL after DCA is strictly below the DCA execution price for long", async () => {
-  const atr = 2;
-  const dcaPrice = 98;   // 1 ATR below entry
-  const entryPrice = 100;
-
-  const state = freshState(10000);
-  const pos = {
-    symbol: "BTC-USDT-SWAP",
-    direction: "long",
-    entryPrice,
-    size: 1,
-    notional: 500,
-    dcaApplied: false,
-    atrVal: atr,
-    openedAt: new Date(Date.now() - 6 * 3600000).toISOString()
-  };
-
-  // Declining candles → rsiVal < 40 (confirms first condition), macd histogram likely negative
-  // We just need >=3 of 5 confirmations; declining ensures rsiVal < 40
-  const candles = Array.from({ length: 100 }, (_, i) => ({
-    open:   200 - i * 0.8,
-    high:   200 - i * 0.8 + 1,
-    low:    200 - i * 0.8 - 1,
-    close:  200 - i * 0.8,
-    volume: 1000 + i * 5
-  }));
-
-  await checkDCA(pos, dcaPrice, atr, state, null, {
-    _fetchCandles: async () => candles
-  });
-
-  if (pos.dcaApplied) {
-    assert.ok(
-      pos.sl < dcaPrice,
-      `SL ${pos.sl} must be below DCA price ${dcaPrice}`
-    );
-    assert.ok(
-      pos.sl <= dcaPrice - atr,
-      `SL ${pos.sl} must be at least 1 ATR below DCA price (${dcaPrice - atr})`
-    );
-  }
-});
-
-test("checkDCA - short SL is at least 1 ATR above DCA price", async () => {
-  const atr = 2;
-  const dcaPrice = 102;
-  const entryPrice = 100;
-
-  const state = freshState(10000);
-  const pos = {
-    symbol: "ETH-USDT-SWAP",
-    direction: "short",
-    entryPrice,
-    size: 1,
-    notional: 500,
-    dcaApplied: false,
-    atrVal: atr,
-    openedAt: new Date(Date.now() - 6 * 3600000).toISOString()
-  };
-
-  // Rising candles → rsiVal > 60 confirms short condition
-  const candles = Array.from({ length: 100 }, (_, i) => ({
-    open:   50 + i * 0.8,
-    high:   50 + i * 0.8 + 1,
-    low:    50 + i * 0.8 - 1,
-    close:  50 + i * 0.8,
-    volume: 1000 + i * 5
-  }));
-
-  await checkDCA(pos, dcaPrice, atr, state, null, {
-    _fetchCandles: async () => candles
-  });
-
-  if (pos.dcaApplied) {
-    assert.ok(
-      pos.sl > dcaPrice,
-      `short SL ${pos.sl} must be above DCA price ${dcaPrice}`
-    );
-    assert.ok(
-      pos.sl >= dcaPrice + atr,
-      `short SL ${pos.sl} must be at least 1 ATR above DCA price (${dcaPrice + atr})`
-    );
-  }
-});
-
-test("checkDCA - SL floor holds even when blended entry would place SL above DCA price", async () => {
-  // Construct the exact RSR failure case:
-  // entryPrice=0.000155, dcaPrice=0.00014, atr=0.000002
-  // blendedEntry ≈ (0.000155*1 + 0.00014*0.5)/1.5 ≈ 0.0001467
-  // old SL = 0.0001467 - 2*0.000002 = 0.0001427 → ABOVE dcaPrice(0.00014)? No...
-  // Actually 0.0001427 < 0.00014 so old code was fine in that specific math.
-  // The real failure: entryPrice very close to dcaPrice
-  // entryPrice=0.000142, dcaPrice=0.00014, atr=0.000001
-  // blendedEntry=(0.000142*1+0.00014*0.5)/1.5=0.0001413
-  // old SL=0.0001413-2*0.000001=0.0001393 which is > 0.00014-0.000001=0.000139 ✓
-  // To reproduce: need blendedEntry-2*atr > dcaPrice - 1*atr
-  // i.e. blended - 2a > dca - a → blended - dca > a
-  // With entry=0.000145, dca=0.00014, blend≈0.0001433, diff=0.0000033 > atr=0.000002 → old SL=0.0001393 > 0.000138
-  const atr = 0.000002;
-  const dcaPrice = 0.00014;
-  const entryPrice = 0.000145;
-
-  const state = freshState(10000);
-  const pos = {
-    symbol: "RSR-USDT-SWAP",
-    direction: "long",
-    entryPrice,
-    size: 100000,
-    notional: 500,
-    dcaApplied: false,
-    atrVal: atr,
-    openedAt: new Date(Date.now() - 6 * 3600000).toISOString()
-  };
-
-  const candles = Array.from({ length: 100 }, (_, i) => ({
-    open:   0.0002 - i * 0.000001,
-    high:   0.0002 - i * 0.000001 + 0.0000005,
-    low:    0.0002 - i * 0.000001 - 0.0000005,
-    close:  0.0002 - i * 0.000001,
-    volume: 1000
-  }));
-
-  await checkDCA(pos, dcaPrice, atr, state, null, {
-    _fetchCandles: async () => candles
-  });
-
-  if (pos.dcaApplied) {
-    const floor = dcaPrice - atr;
-    assert.ok(
-      pos.sl <= floor + 1e-10,
-      `SL ${pos.sl.toFixed(8)} must be <= ${floor.toFixed(8)} (dcaPrice - 1ATR)`
-    );
-  }
 });

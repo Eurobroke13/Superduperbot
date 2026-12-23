@@ -10,22 +10,29 @@
 // NEXT hour's open, charges fees + slippage, and calls the live exit functions.
 //
 // It answers "does idea X beat what the bot does today?", never "how much would
-// the bot earn": Claude's approval, the 15m checks, position limits, funding and
-// DCA are not simulated, and coins delisted during the year are missing.
+// the bot earn": Claude's approval, the 15m checks and funding are not simulated,
+// and coins delisted during the year are missing.
+//
+//   node research.js            every section
+//   node research.js --trades   only: adding to winners or averaging down, the
+//                               15m and 30m chart, Fibonacci (part of npm run research)
 // =============================================================================
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { API_BASE, ATR_SL_MULT, MAX_POSITIONS, MR_PRIMARY_THRESHOLD } from "./bot/config.js";
-import { atr, ema, sma } from "./bot/indicators.js";
+import { atr, ema, findSupportResistance, findSupportResistanceH4, macd, sma } from "./bot/indicators.js";
 import { detectRegime } from "./bot/regime.js";
 import { applyRegimeHysteresis, applySyncFilters, buildRegimeConsensus, compute4hBias } from "./bot/runner-utils.js";
 import { checkCorrelationExposure, scoreFromData } from "./bot/scoring.js";
 import { isConfirmedSweep } from "./bot/sweep-confirmation.js";
 import { checkMinRR } from "./bot/risk-gates.js";
 import { checkGraduatedExit } from "./bot/exits.js";
+import { afterExit, WATCH_HOURS } from "./bot/after-close.js";
+import { averageDownCheck, FIRST_ENTRY_SHARE, inDcaZone } from "./bot/execution.js";
 import { checkEarlyReversalTighten, checkMeanReversionExit } from "./bot/entry-improvements.js";
 import { FRICTION_CONFIG } from "./bot/friction.js";
+import { openStore } from "./research-store.js";
 import { assessPosition, CHECK_BARS, firstTargetHit } from "./bot/position-check.js";
 import {
   analyzeRange, buildMrPlan, checkCoinRange, checkMrPlanExit, detectBtcShock, mrLimitPrice
@@ -75,9 +82,13 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *   check(T)      true when the live position check, run on the 15m candle that
  *                 opened at T, says to get out; needs two candles inside the trade
  *   free          no fees or slippage: shows what the idea earns before costs
- *   earlyTighten  today's rule that shrinks the stop after 3h / 6h of no progress
+ *   earlyTighten  the old rule that shrinks the stop after 3h / 6h of no progress
+ *   avgDown(T, price)  LIVE since 24 Dec 2026 when set: two thirds at the start,
+ *                 nothing added on the way up, the last third once if price has
+ *                 fallen into the zone and this says yes. The stop stays put.
+ *                 `() => false` = one entry and nothing else.
  */
-export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false } = {}) {
+export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false, avgDown = null } = {}) {
   const [slip, taker, maker_] = free ? [0, 0, 0] : [SLIP, TAKER, MAKER];
   const dir = sideOf(c);
   const long = dir === 1;
@@ -93,8 +104,8 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
   const tighten = (level) => { pos.sl = long ? Math.max(pos.sl, level) : Math.min(pos.sl, level); };
   const reached = (bar, level) => (long ? bar.high >= level : bar.low <= level);
   const isMR = c.setupType === "mean-reversion";
-  book.open(0.40, entry, taker);
-  let t3 = false;
+  book.open(avgDown ? FIRST_ENTRY_SHARE : 0.40, entry, taker);
+  let t3 = false, averaged = false;
 
   const n = Math.min(MAX_HOLD * 4, bars.length);
   for (let i = 0; i < n; i++) {
@@ -106,14 +117,14 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
     if (long ? bar.low <= pos.sl : bar.high >= pos.sl) {
       const fill = i > 0 && (long ? bar.open < pos.sl : bar.open > pos.sl) ? bar.open : pos.sl;
       book.close(1, fill * (1 - dir * slip), taker);
-      return { net: book.net(), hours, reason: "stop" };
+      return { averaged, exit: fill, net: book.net(), hours, reason: "stop" };
     }
     // 2. Scale-ins.
     const add = (weight, trigger) => {
       book.open(weight, (long ? Math.max(trigger, bar.open) : Math.min(trigger, bar.open)) * (1 + dir * slip), taker);
       pos.entryPrice = book.avg();
     };
-    if (!plan.tranche2.filled && reached(bar, entry + dir * A * 0.5)) {
+    if (!avgDown && !plan.tranche2.filled && reached(bar, entry + dir * A * 0.5)) {
       add(0.35, entry + dir * A * 0.5);
       plan.tranche2.filled = true;
       if (beAt === "t2") tighten(entry);
@@ -136,24 +147,32 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
         : r.reason === "stop-loss" ? pos.sl : bar.close;
       // partials booked in the same bar are reported only on non-exit results
       book.close(1, fill, taker);
-      return { net: book.net(), hours, reason: r.reason };
+      return { averaged, exit: fill, net: book.net(), hours, reason: r.reason };
     }
     // 4. End-of-bar rules.
     if (checkSaysExit(check, pos, bar, hours)) {
       book.close(1, bar.close * (1 - dir * slip), taker);
-      return { net: book.net(), hours, reason: "position-check" };
+      return { averaged, exit: bar.close, net: book.net(), hours, reason: "position-check" };
     }
     if (isMR) {
       const m = checkMeanReversionExit(pos, bar.close, A, hours);
-      if (m.exit) { book.close(1, bar.close * (1 - dir * slip), taker); return { net: book.net(), hours, reason: m.reason }; }
+      if (m.exit) { book.close(1, bar.close * (1 - dir * slip), taker); return { averaged, net: book.net(), hours, reason: m.reason }; }
     }
-    if (earlyTighten) {
+    if (avgDown && !averaged && !firstTargetHit(pos) && hours >= 1 &&
+        inDcaZone(dir * (pos.entryPrice - bar.close) / A) && !check?.(bar.time) && avgDown(bar.time + BAR, bar.close)) {
+      averaged = true;
+      book.open(1 - FIRST_ENTRY_SHARE, bar.close * (1 + dir * slip), taker);
+      pos.entryPrice = book.avg();
+      pos.tpLevels.tp1.price = pos.entryPrice + dir * A * 2;
+      pos.tpLevels.tp2.price = pos.entryPrice + dir * A * 3.5;
+    }
+    if (earlyTighten && !avgDown) {
       const e = checkEarlyReversalTighten(pos, bar.close, A, hours);
       if (e.tighten) tighten(e.newSl);
     }
   }
   book.close(1, bars[n - 1].close * (1 - dir * slip), taker);
-  return { net: book.net(), hours: n / 4, reason: "max-age" };
+  return { averaged, exit: bars[n - 1].close, net: book.net(), hours: n / 4, reason: "max-age" };
 }
 
 /** Yesterday's MR plan: one entry, most off at the mean, rest at the far side. */
@@ -235,6 +254,32 @@ const reverse = (c) => ({ ...c, signal: c.signal === "long" ? "short" : "long", 
 export const indicatorsOf = (reasons = []) =>
   [...new Set(reasons.map(x => String(x).replace(/\(.*$/, "").trim()).filter(x => x && x !== "time"))];
 
+/**
+ * Fibonacci: how much of the last 3 days' swing has price given back?
+ * Long: the low must come before the high. 0 = still at the high, 1 = back at the low.
+ */
+export function fibRetrace(direction, win) {
+  const w = win.slice(-72);
+  let hi = 0, lo = 0;
+  w.forEach((c, i) => { if (c.high > w[hi].high) hi = i; if (c.low < w[lo].low) lo = i; });
+  const range = w[hi].high - w[lo].low, now = w[w.length - 1].close;
+  if (!(range > 0) || (direction === "long" ? lo > hi : hi > lo)) return null;
+  return direction === "long" ? (w[hi].high - now) / range : (now - w[lo].low) / range;
+}
+
+/**
+ * Support and resistance from the live finders (1h and 4h highs and lows).
+ *   back   a level close behind the trade: support just under a long
+ *   ahead  a level close in its way: resistance just above a long
+ * "Close" = within 1 ATR.
+ */
+export function levelsNear(c, win, win4) {
+  const a = findSupportResistance(win.map(x => x.high), win.map(x => x.low), 80), b = findSupportResistanceH4(win4, 60);
+  const all = [...a.supports, ...a.resistances, ...[...b.supports, ...b.resistances].map(x => x.price)];
+  const dist = all.map(p => (p - c.price) * sideOf(c) / c.atrVal);
+  return { back: dist.some(d => d <= 0 && d >= -1), ahead: dist.some(d => d > 0 && d <= 1) };
+}
+
 // ── Statistics ───────────────────────────────────────────────────────────────
 export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
@@ -315,6 +360,25 @@ export async function fetchHistory(instId, barName, barMs, since) {
     .map(r => ({ time: +r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] }))
     .filter(c => c.time >= since && c.close > 0)
     .sort((x, y) => x.time - y.time);
+}
+
+/** fetchHistory that keeps what it has and only asks for what is new. */
+export async function storedHistory(store, instId, barName, barMs, since, fetcher = fetchHistory) {
+  const key = `okx-${instId}-${barName}`;
+  const about = store.getJson(`${key}-about`), raw = about && store.get(key);
+  let have = [];
+  if (raw?.length && raw.length % 48 === 0 && about.since <= since) {
+    have = unpack(new Float64Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length)));
+  }
+  const last = have.at(-1)?.time;
+  const fresh = await fetcher(instId, barName, barMs, last ? last + barMs : since);
+  const all = last ? [...have, ...fresh.filter(c => c.time > last)] : fresh;
+  if (fresh.length) {
+    const p = pack(all);
+    store.set(key, Buffer.from(p.buffer, p.byteOffset, p.byteLength));
+    store.setJson(`${key}-about`, { since: have.length ? about.since : since });
+  }
+  return all.filter(c => c.time >= since);
 }
 
 /** Bigger candles from smaller ones; only complete, clock-aligned groups. */
@@ -446,7 +510,7 @@ export function unpack(a) {
 const breathe = () => new Promise(r => setImmediate(r));
 
 /** packed: symbol → pack(15m candles). Only one coin is unpacked at a time. */
-export async function collect(packed, labels, btc15, log = () => {}) {
+export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false } = {}) {
   const coins = new Map();
   for (const [k, v] of packed) { coins.set(k, aggregate(unpack(v), 4, BAR)); await breathe(); }
   // Cross-coin context first: each coin's 7-day return rank, and breadth.
@@ -479,6 +543,11 @@ export async function collect(packed, labels, btc15, log = () => {}) {
     const endFine = cursor(fine, BAR);
     const end15 = cursor(btc15, BAR);
     const busy = {};
+    const end1 = (t) => { // hourly candles closed at t; trades look back, so not a cursor
+      let a = 0, b = c.length;
+      while (a < b) { const m = (a + b) >> 1; if (c[m].time + HOUR <= t) a = m + 1; else b = m; }
+      return a;
+    };
     const at = new Map(fine.map((x, k) => [x.time, k]));
     const memo = new Map();
     const checker = (dir, setup) => (T) => {
@@ -494,6 +563,7 @@ export async function collect(packed, labels, btc15, log = () => {}) {
       const T = c[i].time + HOUR;
       const e4 = end4(T), e15 = end15(T);
       const label = labels.get(T)?.fixed;
+      if (tradesOnly && (label === "sideways" || busy.trend > T)) continue;
       if (!label || c[i + 1].time !== T) continue; // skip gaps in the data
       const win = c.slice(i - WARMUP + 1, i + 1);
       const win4 = c4.slice(Math.max(0, e4 - 200), e4);
@@ -508,7 +578,7 @@ export async function collect(packed, labels, btc15, log = () => {}) {
         events.push({ group, t: T, sym, regime: label, signal: cand.signal, score: cand.score, setup: cand.setupType, tags: indicatorsOf(cand.reasons), ...context(T, sym), ...results });
       };
 
-      for (const [name, cand] of patterns(win, win4, label)) {
+      for (const [name, cand] of tradesOnly ? [] : patterns(win, win4, label)) {
         if (!free(name)) continue;
         const r = simTrend(cand, future);
         push(name, cand, { today: r.net }, r);
@@ -530,6 +600,23 @@ export async function collect(packed, labels, btc15, log = () => {}) {
       const cand = scoreFromData(sym, win, win4, { label }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
       const group = cand && gate(cand, label);
       if (!group || !free(group)) continue;
+      if (tradesOnly) {
+        if (group !== "trend") continue;
+        const check = checker(cand.signal, cand.setupType), dir = sideOf(cand);
+        const old = simTrend(cand, future, { check });
+        const now = simTrend(cand, future, { check, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
+        const near15 = fine.slice(Math.max(0, start - 200), start);
+        const agrees = (xs) => macd(xs.map(x => x.close)).histogram * dir > 0;
+        const fib = fibRetrace(cand.signal, win);
+        const left = start + Math.round(now.hours * 4);
+        push(group, cand, {
+          ...levelsNear(cand, win, win4), reason: now.reason,
+          after: afterExit(cand.signal, now.exit, cand.atrVal, fine.slice(left, left + WATCH_HOURS * 4)),
+          old: old.net, once: simTrend(cand, future, { check, avgDown: () => false }).net, now: now.net, averaged: now.averaged,
+          m15: agrees(near15), m30: agrees(aggregate(near15, 2, BAR)), fib: fib !== null && fib >= 0.382 && fib <= 0.618
+        }, now);
+        continue;
+      }
       if (group === "mr") {
         cand.mrRange = analyzeRange(win);
         const old = simTrend(cand, future);
@@ -607,6 +694,7 @@ function line(name, xs) {
   return `  ${name.padEnd(46)} trades ${String(v.length).padStart(5)}  won ${win.padStart(3)}%  average ${usd(mean(v))}`;
 }
 function versus(title, ideaName, idea, todayName, today) {
+  if (!idea.length || !today.length) return [`\n${title}`, line(ideaName, idea), line(todayName, today), "  → TOO FEW TRADES"];
   const r = verdict(idea, today);
   return [
     `\n${title}`, line(ideaName, idea), line(todayName, today),
@@ -908,6 +996,52 @@ export function report(allEvents, allLabels, btc1h, all) {
   return L.join("\n");
 }
 
+/** Both years at once: none of these rules was picked by looking at results. */
+export function tradesReport(events, info) {
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const L = [
+    "=== TEST 2: HOW THE BOT BUILDS ITS TRADES ===",
+    `Bull and bear trades, ${info.coins} coins, ${day(info.from)} to ${day(info.to)}. Averages per $1,000 of planned position, after costs.`,
+    `BETTER/WORSE needs ${MIN_TRADES}+ trades per side, a 95% range clear of zero, and the same sign in both years.`,
+    "Trades compared here share the same entries; the 15-minute position check is on in all of them."
+  ];
+  const now = pick(events, "now"), old = pick(events, "old");
+  L.push(...versus("Average down once instead of adding to winners (live now)", "average down", now, "adding to winners (before)", old));
+  L.push(...versus("Is the cheaper buy worth it?", "average down", now, "one entry, nothing else", pick(events, "once")));
+  L.push(`  The cheaper buy happened in ${pct(events.map(e => (e.averaged ? 1 : 0)))} of trades`);
+  const hit = events.filter(e => e.averaged);
+  if (hit.length) L.push(...versus("Only the trades where it happened", "with the cheaper buy", pick(hit, "now"), "without it", pick(hit, "once")));
+  for (const [title, key, yes, no] of [
+    ["15-minute chart: momentum agrees with the trade", "m15", "agrees", "disagrees"],
+    ["30-minute chart: momentum agrees with the trade", "m30", "agrees", "disagrees"],
+    ["Fibonacci: enter only after a 38-62% pullback of the last 3 days' move", "fib", "in the zone", "outside it"],
+    ["Support and resistance: a level close behind the trade", "back", "level behind", "no level behind"],
+    ["Support and resistance: a level close in the way", "ahead", "level in the way", "free path"]
+  ]) L.push(...versus(title, yes, pick(events.filter(e => e[key]), "now"), no, pick(events.filter(e => !e[key]), "now")));
+  L.push("\nDoes it make money after costs?");
+  L.push(...versusZero("all trades", now));
+  for (const r of ["bull", "bear"]) L.push(...versusZero(r, pick(events.filter(e => e.regime === r), "now")));
+  for (const [name, key] of [["15-minute agrees", "m15"], ["30-minute agrees", "m30"], ["Fibonacci zone", "fib"], ["level behind", "back"]]) L.push(...versusZero(name, pick(events.filter(e => e[key]), "now")));
+  L.push("\nAFTER THE EXIT: did price first go 1 ATR further our way (too early) or 1 ATR back (right)? Luck gives 50%.");
+  for (const reason of [...new Set(events.map(e => e.reason))].sort()) {
+    const x = events.filter(e => e.reason === reason && e.after);
+    if (x.length < MIN_TRADES) { L.push(`  ${reason.padEnd(24)} ${String(x.length).padStart(5)} exits  too few`); continue; }
+    const v = x.map(e => ({ t: e.t, v: (e.after === "early" ? 1 : 0) - 0.5 }));
+    const r = verdict(v, v.map(y => ({ t: y.t, v: 0 }))), share = (z) => `${(100 * (z + 0.5)).toFixed(0)}%`;
+    L.push(`  ${reason.padEnd(24)} ${String(x.length).padStart(5)} exits  too early ${share(r.diff)}  (first half ${share(r.first)}, second half ${share(r.second)})  → ${{ BETTER: "TOO EARLY", WORSE: "RIGHT" }[r.word] || "no better than luck"}`);
+  }
+  const years = [...new Set(events.map(e => new Date(e.t).getUTCFullYear()))].filter(y => y >= 2025);
+  L.push("\nBy year");
+  for (const y of years) L.push(line(String(y), pick(events.filter(e => new Date(e.t).getUTCFullYear() === y), "now")));
+  const zero = verdict(now, now.map(x => ({ t: x.t, v: 0 }))).word;
+  const passed = zero === "BETTER" && years.every(y => mean(pick(events.filter(e => new Date(e.t).getUTCFullYear() === y), "now").map(x => x.v)) > 0);
+  L.push("", passed
+    ? "FINAL ANSWER, TEST 2: PASSED. Today's bull and bear trades made money after costs in every year, with proof."
+    : "FINAL ANSWER, TEST 2: FAILED. Today's bull and bear trades have no proven profit after costs.");
+  L.push("\n=== END OF RESEARCH ===");
+  return L.join("\n");
+}
+
 // ── Run ──────────────────────────────────────────────────────────────────────
 async function main() {
   // Railway checks /health on every service built from this repo.
@@ -933,23 +1067,26 @@ async function main() {
     .sort((a, b) => b[1] - a[1]).slice(0, COINS).map(x => x[0]);
   say(`Research started: ${symbols.length} coins, ${MONTHS} months. Nothing here can trade.`);
 
-  const btc1d = await fetchHistory("BTC-USDT-SWAP", "1Dutc", 24 * HOUR, since - 520 * 24 * HOUR);
-  const btc15 = await fetchHistory("BTC-USDT-SWAP", "15m", BAR, since);
+  const store = openStore();
+  say(store.on ? "Storage found: only new prices are downloaded" : "No storage: downloading everything");
+  const btc1d = await storedHistory(store, "BTC-USDT-SWAP", "1Dutc", 24 * HOUR, since - 520 * 24 * HOUR);
+  const btc15 = await storedHistory(store, "BTC-USDT-SWAP", "15m", BAR, since);
   const btc1h = aggregate(btc15, 4, BAR);
   if (btc1h.length < WARMUP * 2 || btc1d.length < 250) throw new Error("not enough BTC history");
   const coins = new Map();
   for (const [i, s] of symbols.entries()) {
     try {
-      const c = s === "BTC-USDT-SWAP" ? btc15 : await fetchHistory(s, "15m", BAR, since);
+      const c = s === "BTC-USDT-SWAP" ? btc15 : await storedHistory(store, s, "15m", BAR, since);
       if (c.length >= (WARMUP + 30 * 24) * 4) coins.set(s, pack(c));
-      say(`Downloaded ${i + 1}/${symbols.length} ${s}: ${Math.round(c.length / 96)} days${coins.has(s) ? "" : " (too new, skipped)"}`);
+      say(`Ready ${i + 1}/${symbols.length} ${s}: ${Math.round(c.length / 96)} days${coins.has(s) ? "" : " (too new, skipped)"}`);
     } catch (err) { say(`Skipped ${s}: ${err.message}`); }
   }
   const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
-  const events = await collect(coins, labels, btc15, say);
-  const text = report(events, labels, btc1h, {
+  const tradesOnly = process.argv.includes("--trades");
+  const events = await collect(coins, labels, btc15, say, { tradesOnly });
+  const text = tradesOnly ? tradesReport(events, { coins: coins.size, from, to: now }) : report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
     weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),
     baskets: Object.fromEntries([

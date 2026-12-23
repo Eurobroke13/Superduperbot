@@ -31,7 +31,8 @@ import {
 import { atr } from "./indicators.js";
 import { refreshNews } from "./news.js";
 import { compareServices } from "./service-sync.js";
-import { checkPosition } from "./position-check.js";
+import { assessPosition, checkPosition } from "./position-check.js";
+import { reviewClosed, watchAfterClose } from "./after-close.js";
 import { detectRegime } from "./regime.js";
 import {
   analyzeRange,
@@ -51,7 +52,6 @@ import { insertDecisionLog } from "../state-store.js";
 import {
   certainRefusal,
   checkDCA,
-  checkTranches,
   openPositionGradual
 } from "./execution.js";
 import {
@@ -82,7 +82,6 @@ import { estimateMonthlySpend } from "./stats.js";
 import { MONTHLY_BUDGET_USD } from "./config.js";
 import { isConfirmedSweep, canOpenMoreTraps } from "./sweep-confirmation.js";
 import {
-  checkEarlyReversalTighten,
   confirmMeanReversionEntry,
   checkMeanReversionExit
 } from "./entry-improvements.js";
@@ -484,9 +483,6 @@ async function checkAllExits(env, state, deps) {
         continue;
       }
 
-      await checkTranches(pos, price, state, { notifyTrade, env });
-      await checkDCA(pos, price, atrVal, state, env, { notifyTrade, livePrices });
-
       // ── Fix 1: mean-reversion custom exit ──
       // (positions with an mrPlan are handled inside checkGraduatedExit)
       if (pos.setupType === "mean-reversion" && !pos.mrPlan) {
@@ -495,13 +491,6 @@ async function checkAllExits(env, state, deps) {
           positionsToClose.push({ ...pos, exitPrice: price, exitReason: mrExit.reason });
           continue;
         }
-      }
-
-      // ── Fix 1: early reversal SL tighten (all non-MR trades) ──
-      const earlyCheck = checkEarlyReversalTighten(pos, price, atrVal, hoursOpen);
-      if (earlyCheck.tighten && earlyCheck.newSl != null) {
-        pos.sl = earlyCheck.newSl;
-        console.log(`[EARLY-TIGHTEN] ${symbol} SL→${earlyCheck.newSl.toFixed(6)} (${earlyCheck.reason})`);
       }
 
       // ── Bear regime short exit rules ──
@@ -548,6 +537,10 @@ async function checkAllExits(env, state, deps) {
       if (!positionsToClose.some(p => p.symbol === symbol)) {
         const exitReason = await checkPosition(pos, { _fetchCandles });
         if (exitReason) positionsToClose.push({ ...pos, exitPrice: price, exitReason });
+        // Still a good trade, only cheaper? Never while the 15m indicators are against it.
+        else if (!assessPosition(pos.direction, pos.setupType, candles.slice(0, -1)).invalid) {
+          await checkDCA(pos, price, state, env, { notifyTrade, livePrices, _fetchCandles });
+        }
       }
     } catch (err) {
       console.error(`[EXIT ${symbol}]`, err.message);
@@ -567,6 +560,8 @@ async function checkAllExits(env, state, deps) {
   // so never ran on a run without a close.
   updateDynamicWeights(state);
 
+  await reviewClosed(state, { _fetchCandles });
+
   state.lastExitCount = positionsToClose.length;
   if (positionsToClose.length === 0) return livePrices;
 
@@ -585,6 +580,7 @@ async function checkAllExits(env, state, deps) {
     for (const p of positionsToClose) {
       if (state.positions[p.symbol]) {
         const journal = claudeResult.journals[p.symbol] || null;
+        watchAfterClose(state, state.positions[p.symbol], p.exitPrice, p.exitReason);
         const record = closePosition(p.symbol, p.exitPrice, p.exitReason, state.positions[p.symbol], state, journal, {
           updateCoinHistory,
           updateDynamicWeights,

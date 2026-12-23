@@ -1,5 +1,4 @@
 import {
-  ATR_SL_MULT,
   DRAWDOWN_LIMIT,
   MAX_POSITION_SHARE,
   MAX_LEVERAGE,
@@ -244,7 +243,9 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
     totalSize = totalNotional / price;
   }
 
-  const tranche1Pct = singleEntry ? 1 : 0.40;
+  // Two thirds now; the last third is kept for ONE cheaper buy if the trade first
+  // goes the wrong way (checkDCA). Nothing is ever added to a winning trade.
+  const tranche1Pct = singleEntry ? 1 : FIRST_ENTRY_SHARE;
   const tranche1Notional = totalNotional * tranche1Pct;
   const tranche1Size = totalSize * tranche1Pct * leverage;
 
@@ -266,13 +267,6 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   const liqPrice = signal === "long"
     ? price * (1 - 1 / leverage + 0.005)
     : price * (1 + 1 / leverage - 0.005);
-
-  const tranche2Trigger = signal === "long"
-    ? price + atrVal * 0.5
-    : price - atrVal * 0.5;
-  const tranche3Trigger = signal === "long"
-    ? price + atrVal * 1.5
-    : price - atrVal * 1.5;
 
   state.cash -= tranche1Notional + entryFee;
 
@@ -311,9 +305,7 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
       plan: {
         totalSize: totalSize * leverage,
         totalNotional,
-        tranche1: { pct: tranche1Pct, filled: true, price, size: tranche1Size, notional: tranche1Notional },
-        tranche2: { pct: 0.35, filled: false, triggerPrice: tranche2Trigger, size: 0, notional: 0 },
-        tranche3: { pct: 0.25, filled: false, triggerPrice: tranche3Trigger, size: 0, notional: 0 }
+        tranche1: { pct: tranche1Pct, filled: true, price, size: tranche1Size, notional: tranche1Notional }
       },
       filledCount: 1,
       avgEntryPrice: price
@@ -340,11 +332,10 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   };
 
   console.log(
-    `🟢 [${symbol}] OPEN ${signal.toUpperCase()} ${singleEntry ? "single entry" : "T1/3"} @$${price.toFixed(6)} | ` +
+    `🟢 [${symbol}] OPEN ${signal.toUpperCase()} ${singleEntry ? "single entry " : ""}@$${price.toFixed(6)} | ` +
     (singleEntry
       ? `$${tranche1Notional.toFixed(2)} margin | `
-      : `$${tranche1Notional.toFixed(2)} margin (40% of $${totalNotional.toFixed(2)}) | ` +
-        `T2@$${tranche2Trigger.toFixed(6)} T3@$${tranche3Trigger.toFixed(6)} | `) +
+      : `$${tranche1Notional.toFixed(2)} margin, $${(totalNotional - tranche1Notional).toFixed(2)} kept for a cheaper buy | `) +
     (mrPlan ? `Mean@$${mrPlan.meanTarget.toFixed(6)} Far@${mrPlan.farTarget === null ? "none" : `$${mrPlan.farTarget.toFixed(6)}`} | ` : "") +
     `Fee:$${entryFee.toFixed(2)} (${entryLiquidity}) | ` +
     `Score:${effectiveScore} [${(reasons || []).join(",")}]`
@@ -392,265 +383,96 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   };
 }
 
-export async function checkTranches(pos, price, state, deps = {}) {
-  const { notifyTrade = async () => {} } = deps;
-  if (!pos.tranches || pos.singleEntry) return;
+export const FIRST_ENTRY_SHARE = 2 / 3;
+// How far price must have gone against the trade, in the 1h ATR it was opened
+// with. The stop sits at 2, so this leaves the cheaper buy room to work.
+const DCA_FROM_ATR = 0.8;
+const DCA_TO_ATR = 1.5;
 
-  const plan = pos.tranches.plan;
-
-  if (!plan.tranche2.filled) {
-    const triggered = pos.direction === "long"
-      ? price >= plan.tranche2.triggerPrice
-      : price <= plan.tranche2.triggerPrice;
-
-    if (triggered) {
-      const t2Notional = plan.totalNotional * plan.tranche2.pct;
-      const t2Size = plan.totalSize * plan.tranche2.pct;
-      const t2Fee = tradingFee(t2Size, price);
-
-      if (t2Notional + t2Fee <= state.cash) {
-        state.cash -= t2Notional + t2Fee;
-        pos.entryFees = (pos.entryFees || 0) + t2Fee;
-        pos.lastAddAt = new Date().toISOString();
-        pos.size += t2Size;
-        pos.notional += t2Notional;
-        pos.effectiveExposure = pos.notional * pos.leverage;
-
-        plan.tranche2.filled = true;
-        plan.tranche2.price = price;
-        plan.tranche2.size = t2Size;
-        plan.tranche2.notional = t2Notional;
-        pos.tranches.filledCount = 2;
-
-        const t1 = plan.tranche1;
-        const t2 = plan.tranche2;
-        pos.tranches.avgEntryPrice = (t1.price * t1.size + t2.price * t2.size) / (t1.size + t2.size);
-        pos.entryPrice = pos.tranches.avgEntryPrice;
-
-        if (pos.direction === "long") {
-          pos.sl = Math.max(pos.sl, plan.tranche1.price);
-        } else {
-          pos.sl = Math.min(pos.sl, plan.tranche1.price);
-        }
-
-        console.log(
-          `📈 [${pos.symbol}] TRANCHE 2 filled @$${price.toFixed(6)} | ` +
-          `+$${t2Notional.toFixed(2)} | Total:$${pos.notional.toFixed(2)} | SL→$${pos.sl.toFixed(6)}`
-        );
-        pushExecutionEvent(state, {
-          type: "tranche-fill",
-          symbol: pos.symbol,
-          tranche: 2,
-          direction: pos.direction,
-          fillPrice: roundValue(price),
-          addedMargin: roundValue(t2Notional, 2),
-          totalMargin: roundValue(pos.notional, 2),
-          totalSize: roundValue(pos.size),
-          avgEntryPrice: roundValue(pos.entryPrice),
-          sl: roundValue(pos.sl),
-          cashAfter: roundValue(state.cash, 2)
-        });
-        await notifyTrade("TRANCHE", {
-          symbol: pos.symbol,
-          direction: pos.direction,
-          tranche: 2,
-          price,
-          addedMargin: t2Notional,
-          totalMargin: pos.notional,
-          avgEntryPrice: pos.entryPrice,
-          sl: pos.sl
-        }, state, deps.env);
-      }
-    }
+/**
+ * Is a losing trade worth a second, cheaper buy? Pure; shared with research.js.
+ * No when momentum (MACD) and value (24h VWAP) both point against it: then it is
+ * a wrong trade, not a better price. Otherwise 3 of 5 readings must support it.
+ */
+export function averageDownCheck(direction, candles1h, price) {
+  if (!candles1h || candles1h.length < 60) return { ok: false, reason: "no-data", confirmations: 0 };
+  const long = direction === "long";
+  const closes = candles1h.map((c) => c.close);
+  const highs = candles1h.map((c) => c.high);
+  const lows = candles1h.map((c) => c.low);
+  const value = vwap(highs, lows, closes, candles1h.map((c) => c.volume), 24);
+  const momentum = macd(closes).histogram;
+  if (long ? momentum < 0 && price < value : momentum > 0 && price > value) {
+    return { ok: false, reason: "momentum and value are against it", confirmations: 0 };
   }
-
-  if (plan.tranche2.filled && !plan.tranche3.filled) {
-    const triggered = pos.direction === "long"
-      ? price >= plan.tranche3.triggerPrice
-      : price <= plan.tranche3.triggerPrice;
-
-    if (triggered) {
-      const t3Notional = plan.totalNotional * plan.tranche3.pct;
-      const t3Size = plan.totalSize * plan.tranche3.pct;
-      const t3Fee = tradingFee(t3Size, price);
-
-      if (t3Notional + t3Fee <= state.cash) {
-        state.cash -= t3Notional + t3Fee;
-        pos.entryFees = (pos.entryFees || 0) + t3Fee;
-        pos.lastAddAt = new Date().toISOString();
-        pos.size += t3Size;
-        pos.notional += t3Notional;
-        pos.effectiveExposure = pos.notional * pos.leverage;
-
-        plan.tranche3.filled = true;
-        plan.tranche3.price = price;
-        plan.tranche3.size = t3Size;
-        plan.tranche3.notional = t3Notional;
-        pos.tranches.filledCount = 3;
-
-        const sizes = [plan.tranche1, plan.tranche2, plan.tranche3].filter((tranche) => tranche.filled);
-        const totalSize = sizes.reduce((sum, tranche) => sum + tranche.size, 0);
-        pos.tranches.avgEntryPrice = sizes.reduce((sum, tranche) => sum + tranche.price * tranche.size, 0) / totalSize;
-        pos.entryPrice = pos.tranches.avgEntryPrice;
-
-        if (pos.direction === "long") {
-          pos.sl = Math.max(pos.sl, plan.tranche1.price + pos.atrVal * 0.3);
-        } else {
-          pos.sl = Math.min(pos.sl, plan.tranche1.price - pos.atrVal * 0.3);
-        }
-
-        console.log(
-          `📈 [${pos.symbol}] TRANCHE 3 filled @$${price.toFixed(6)} | ` +
-          `FULL POSITION $${pos.notional.toFixed(2)} | SL→$${pos.sl.toFixed(6)}`
-        );
-        pushExecutionEvent(state, {
-          type: "tranche-fill",
-          symbol: pos.symbol,
-          tranche: 3,
-          direction: pos.direction,
-          fillPrice: roundValue(price),
-          addedMargin: roundValue(t3Notional, 2),
-          totalMargin: roundValue(pos.notional, 2),
-          totalSize: roundValue(pos.size),
-          avgEntryPrice: roundValue(pos.entryPrice),
-          sl: roundValue(pos.sl),
-          cashAfter: roundValue(state.cash, 2)
-        });
-        await notifyTrade("TRANCHE", {
-          symbol: pos.symbol,
-          direction: pos.direction,
-          tranche: 3,
-          price,
-          addedMargin: t3Notional,
-          totalMargin: pos.notional,
-          avgEntryPrice: pos.entryPrice,
-          sl: pos.sl
-        }, state, deps.env);
-      }
-    }
-  }
+  const rsi = rsiSeries(closes, 14).at(-1);
+  const ichi = ichimoku(highs, lows, closes);
+  const confirmations = (long
+    ? [rsi < 40, price > value, ichi.tkCross > 0, momentum > 0, price > ichi.senkouA]
+    : [rsi > 60, price < value, ichi.tkCross < 0, momentum < 0, price < ichi.senkouA]
+  ).filter(Boolean).length;
+  return { ok: confirmations >= 3, reason: `${confirmations} of 5 readings support it`, confirmations };
 }
 
-export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
+export const inDcaZone = (lossAtrs) => lossAtrs >= DCA_FROM_ATR && lossAtrs <= DCA_TO_ATR;
+
+/**
+ * One cheaper buy, at most, never above the size planned at entry. The stop does
+ * NOT move away: a losing trade gets a better average, not more room to lose.
+ */
+export async function checkDCA(pos, price, state, env, deps = {}) {
   const { notifyTrade = async () => {}, _fetchCandles = fetchCandles } = deps;
+  if (pos.dcaApplied || pos.singleEntry || pos.tpLevels?.tp1?.hit) return;
 
-  if (pos.dcaApplied || pos.singleEntry) return;
+  const planned = pos.tranches?.plan?.totalNotional || 0;
+  const dcaNotional = Math.min(pos.notional * 0.5, planned - pos.notional);
+  if (!(dcaNotional > planned * 0.05)) return;
+  if ((Date.now() - new Date(pos.openedAt).getTime()) / 3600000 < 1) return;
 
-  const hoursOpen = (Date.now() - new Date(pos.openedAt).getTime()) / 3600000;
-  if (hoursOpen < 4) return;
-
-  const loss = pos.direction === "long"
-    ? pos.entryPrice - price
-    : price - pos.entryPrice;
-  const lossATRs = currentAtr > 0 ? loss / currentAtr : 0;
-  if (lossATRs < 0.7 || lossATRs > 2.5) return;
+  const long = pos.direction === "long";
+  const loss = long ? pos.entryPrice - price : price - pos.entryPrice;
+  if (!(pos.atrVal > 0) || !inDcaZone(loss / pos.atrVal)) return;
 
   const currVal = portfolioValue(state, deps.livePrices);
   if (state.peakValue && (state.peakValue - currVal) / state.peakValue > 0.08) return;
 
   try {
-    const candles = await _fetchCandles(pos.symbol, "1h", 100);
-    if (!candles || candles.length < 50) return;
-
-    const closes = candles.map((c) => c.close);
-    const highs = candles.map((c) => c.high);
-    const lows = candles.map((c) => c.low);
-    const volumes = candles.map((c) => c.volume);
-    const n = closes.length;
-
-    const rsiArr = rsiSeries(closes, 14);
-    const rsiVal = rsiArr[n - 1];
-    const vwapVal = vwap(highs, lows, closes, volumes, 24);
-    const ichi = ichimoku(highs, lows, closes);
-    const macdR = macd(closes);
-
-    // Deeper drawdowns are riskier to average into, so demand more proof the
-    // thesis is still intact: 4 of 5 normally, 5 of 5 once we're >2 ATR underwater.
-    const needed = lossATRs > 2.0 ? 5 : 4;
-
-    let confirmations = 0;
-    const trendAgainst = pos.direction === "long"
-      ? (macdR.histogram < 0 && price < vwapVal)   // momentum AND value both bearish
-      : (macdR.histogram > 0 && price > vwapVal);   // momentum AND value both bullish
-
-    if (pos.direction === "long") {
-      if (rsiVal < 40) confirmations++;
-      if (price > vwapVal) confirmations++;
-      if (ichi.tkCross > 0) confirmations++;
-      if (macdR.histogram > 0) confirmations++;
-      if (price > ichi.senkouA) confirmations++;
-    } else {
-      if (rsiVal > 60) confirmations++;
-      if (price < vwapVal) confirmations++;
-      if (ichi.tkCross < 0) confirmations++;
-      if (macdR.histogram < 0) confirmations++;
-      if (price < ichi.senkouA) confirmations++;
-    }
-
-    // Hard veto: never average into a position when both core trend reads
-    // (MACD momentum + VWAP value) point against it, regardless of oscillators.
-    if (trendAgainst) {
-      console.log(`[DCA ${pos.symbol}] Vetoed: core trend (MACD+VWAP) against position. No DCA.`);
+    const verdict = averageDownCheck(pos.direction, await _fetchCandles(pos.symbol, "1h", 100), price);
+    const depth = (loss / pos.atrVal).toFixed(1);
+    if (!verdict.ok) {
+      console.log(`[DCA ${pos.symbol}] ${depth} ATR down, not buying more: ${verdict.reason}`);
       return;
     }
 
-    if (confirmations < needed) {
-      console.log(`[DCA ${pos.symbol}] Signal invalidated (${confirmations}/${needed} confirmations, loss ${lossATRs.toFixed(1)} ATR). No DCA.`);
-      return;
-    }
-
-    const dcaPct = 0.50;
-    const oldSize = pos.size;
-    const dcaSize = oldSize * dcaPct;
-    const dcaNotional = pos.notional * dcaPct;
-
+    const dcaSize = pos.size * (dcaNotional / pos.notional);
     const dcaFee = tradingFee(dcaSize, price);
-
     if (dcaNotional + dcaFee > state.cash) {
       console.log(`[DCA ${pos.symbol}] Insufficient cash.`);
       return;
     }
 
-    pos.entryPrice = (pos.entryPrice * oldSize + price * dcaSize) / (oldSize + dcaSize);
-
+    pos.entryPrice = (pos.entryPrice * pos.size + price * dcaSize) / (pos.size + dcaSize);
     state.cash -= dcaNotional + dcaFee;
     pos.entryFees = (pos.entryFees || 0) + dcaFee;
     pos.notional += dcaNotional;
     pos.size += dcaSize;
     pos.effectiveExposure = pos.notional * pos.leverage;
+    pos.lastAddAt = new Date().toISOString();
 
-    const newSlDist = currentAtr * ATR_SL_MULT;
-    if (pos.direction === "long") {
-      const slFromEntry = pos.entryPrice - newSlDist;
-      const slFromDca   = price - currentAtr;  // floor: 1 ATR below DCA price
-      pos.sl = Math.min(slFromEntry, slFromDca);
-    } else {
-      const slFromEntry = pos.entryPrice + newSlDist;
-      const slFromDca   = price + currentAtr;  // ceiling: 1 ATR above DCA price
-      pos.sl = Math.max(slFromEntry, slFromDca);
-    }
-
+    // Targets follow the better average price.
+    const dir = long ? 1 : -1;
     if (pos.tpLevels) {
-      const entryAtr = pos.atrVal || currentAtr;
-      if (!pos.tpLevels.tp1.hit) {
-        pos.tpLevels.tp1.price = pos.direction === "long"
-          ? pos.entryPrice + entryAtr * 2.0
-          : pos.entryPrice - entryAtr * 2.0;
-      }
-      if (!pos.tpLevels.tp2.hit) {
-        pos.tpLevels.tp2.price = pos.direction === "long"
-          ? pos.entryPrice + entryAtr * 3.5
-          : pos.entryPrice - entryAtr * 3.5;
-      }
+      pos.tpLevels.tp1.price = pos.entryPrice + dir * pos.atrVal * 2.0;
+      if (!pos.tpLevels.tp2.hit) pos.tpLevels.tp2.price = pos.entryPrice + dir * pos.atrVal * 3.5;
     }
 
     pos.dcaApplied = true;
     pos.dcaPrice = price;
-    pos.dcaDate = new Date().toISOString();
+    pos.dcaDate = pos.lastAddAt;
 
     console.log(
-      `📉 [${pos.symbol}] DCA +50% @$${price.toFixed(6)} | ` +
-      `New avg:$${pos.entryPrice.toFixed(6)} | New SL:$${pos.sl.toFixed(6)} | Margin:$${pos.notional.toFixed(2)}`
+      `📉 [${pos.symbol}] DCA +$${dcaNotional.toFixed(2)} @$${price.toFixed(6)} (${depth} ATR down, ${verdict.reason}) | ` +
+      `New avg:$${pos.entryPrice.toFixed(6)} | SL unchanged:$${pos.sl.toFixed(6)} | Margin:$${pos.notional.toFixed(2)}`
     );
     pushExecutionEvent(state, {
       type: "dca",
@@ -661,7 +483,7 @@ export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
       totalMargin: roundValue(pos.notional, 2),
       totalSize: roundValue(pos.size),
       sl: roundValue(pos.sl),
-      confirmations,
+      confirmations: verdict.confirmations,
       cashAfter: roundValue(state.cash, 2)
     });
 
@@ -669,8 +491,10 @@ export async function checkDCA(pos, price, currentAtr, state, env, deps = {}) {
       symbol: pos.symbol,
       direction: pos.direction,
       price,
+      added: dcaNotional,
       entryPrice: pos.entryPrice,
-      notional: pos.notional
+      notional: pos.notional,
+      sl: pos.sl
     }, state, env);
   } catch (err) {
     console.error(`[DCA ${pos.symbol}]`, err.message);

@@ -1,4 +1,5 @@
 import express from "express";
+import { exitReviewText } from "./bot/after-close.js";
 import { initDb, pingDb } from "./db.js";
 import { MONTHLY_BUDGET_USD, PAPER_CASH } from "./bot/config.js";
 import { fetchAllTickers } from "./bot/market-data.js";
@@ -141,13 +142,6 @@ app.get("/pnl", async (_, res) => {
         const hoursOpen = pos.openedAt
           ? ((Date.now() - new Date(pos.openedAt).getTime()) / 3600000).toFixed(1)
           : "?";
-        const tranchesFilled = pos.tranches?.plan
-          ? [
-              pos.tranches.plan.tranche1?.filled,
-              pos.tranches.plan.tranche2?.filled,
-              pos.tranches.plan.tranche3?.filled
-            ].filter(Boolean).length
-          : "?";
         const icon = pnl >= 0 ? "PROFIT" : "LOSS";
 
         totalUnrealized += pnl;
@@ -157,7 +151,7 @@ app.get("/pnl", async (_, res) => {
         text += `   Entry: $${(pos.entryPrice || 0).toFixed(6)}  Now: $${currentPrice.toFixed(6)}\n`;
         text += `   PnL: $${pnl.toFixed(2)} (${pnlPct.toFixed(1)}%)\n`;
         text += `   SL: $${(pos.sl || 0).toFixed(6)}  TP: $${(pos.tp || 0).toFixed(6)}\n`;
-        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
+        text += `   Margin: $${(pos.notional || 0).toFixed(2)} of $${(pos.tranches?.plan?.totalNotional || pos.notional || 0).toFixed(2)} planned\n`;
         if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
@@ -180,6 +174,7 @@ app.get("/pnl", async (_, res) => {
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
     text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
+    text += "\n=== EXITS: TOO EARLY OR RIGHT? ===\n" + exitReviewText(state);
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;
     text += `Claude: $${claudeSpend.toFixed(2)}/$${MONTHLY_BUDGET_USD.toFixed(2)}\n`;
@@ -226,13 +221,6 @@ app.get("/PNL", async (_, res) => {
         const hoursOpen = pos.openedAt
           ? ((Date.now() - new Date(pos.openedAt).getTime()) / 3600000).toFixed(1)
           : "?";
-        const tranchesFilled = pos.tranches?.plan
-          ? [
-              pos.tranches.plan.tranche1?.filled,
-              pos.tranches.plan.tranche2?.filled,
-              pos.tranches.plan.tranche3?.filled
-            ].filter(Boolean).length
-          : "?";
         const icon = pnl >= 0 ? "PROFIT" : "LOSS";
 
         totalUnrealized += pnl;
@@ -242,7 +230,7 @@ app.get("/PNL", async (_, res) => {
         text += `   Entry: $${(pos.entryPrice || 0).toFixed(6)}  Now: $${currentPrice.toFixed(6)}\n`;
         text += `   PnL: $${pnl.toFixed(2)} (${pnlPct.toFixed(1)}%)\n`;
         text += `   SL: $${(pos.sl || 0).toFixed(6)}  TP: $${(pos.tp || 0).toFixed(6)}\n`;
-        text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
+        text += `   Margin: $${(pos.notional || 0).toFixed(2)} of $${(pos.tranches?.plan?.totalNotional || pos.notional || 0).toFixed(2)} planned\n`;
         if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
@@ -265,6 +253,7 @@ app.get("/PNL", async (_, res) => {
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
     text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
+    text += "\n=== EXITS: TOO EARLY OR RIGHT? ===\n" + exitReviewText(state);
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;
     text += `Claude: $${claudeSpend.toFixed(2)}/$${MONTHLY_BUDGET_USD.toFixed(2)}\n`;
