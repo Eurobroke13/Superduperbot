@@ -1,5 +1,6 @@
+/** Resolves to true only when Telegram accepted the message. Never throws. */
 async function sendTelegram(message, env) {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return false;
   const text = message.length > 4000 ? message.substring(0, 4000) + "\n...(truncated)" : message;
   try {
     const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
@@ -11,8 +12,10 @@ async function sendTelegram(message, env) {
       body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text })
     });
     if (!res.ok) console.error("[TG]", await res.text());
+    return res.ok;
   } catch (err) {
     console.error("[TG]", err.message);
+    return false;
   }
 }
 
