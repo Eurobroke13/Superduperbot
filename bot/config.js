@@ -132,6 +132,17 @@ export const SIGNAL_WEIGHTS = {
   "lunar-sentiment-warning": -1.0,
 };
 
+// Signals that give no points at all. The scoring never reads SIGNAL_WEIGHTS, so a
+// weight of 0.0 up there switched nothing off between June and 24 Dec 2026: this list does.
+export const REMOVED_SIGNALS = new Set([
+  "OBV-bull-div", "OBV-bear-div", "fisher-rising", "macd-cross-up", "macd-cross-down",
+  "stochrsi-oversold", "ribbon-expansion-bear", "trap-vol-bear",
+  // Counted the same fact twice: true only when ema-ribbon and h4 already gave points.
+  "ribbon-h4-align-bull", "ribbon-h4-align-bear",
+  // Bad in the June live trades, in 2025 and in 2026.
+  "4h-obv-div-bull",
+]);
+
 // Snapshot of the original weights — used to reset dynamic adjustments
 export const BASE_WEIGHTS = { ...SIGNAL_WEIGHTS };
 

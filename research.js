@@ -21,7 +21,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { API_BASE, ATR_SL_MULT, MAX_POSITIONS, MR_PRIMARY_THRESHOLD } from "./bot/config.js";
-import { atr, ema, findSupportResistance, findSupportResistanceH4, macd, sma } from "./bot/indicators.js";
+import { atr, ema, findSupportResistance, findSupportResistanceH4, macd, rsiSeries, sma } from "./bot/indicators.js";
 import { detectRegime } from "./bot/regime.js";
 import { applyRegimeHysteresis, applySyncFilters, buildRegimeConsensus, compute4hBias } from "./bot/runner-utils.js";
 import { checkCorrelationExposure, scoreFromData } from "./bot/scoring.js";
@@ -40,7 +40,8 @@ import {
 
 export const HOUR = 3600000;
 const COINS = Number(process.env.RESEARCH_COINS || 60);
-const TRADES_ONLY = process.argv.includes("--trades");
+const LAST = process.argv.includes("--last");   // the last test, see last-research.js
+const TRADES_ONLY = LAST || process.argv.includes("--trades");
 // The combined model needs trades from 2024 to learn from before it is judged on 2025.
 const MONTHS = Number(process.env.RESEARCH_MONTHS || (TRADES_ONLY ? 30 : 24));
 const WARMUP = 500;                 // CANDLE_LIMIT: what the live scorer sees
@@ -89,14 +90,29 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *                 nothing added on the way up, the last third once if price has
  *                 fallen into the zone and this says yes. The stop stays put.
  *                 `() => false` = one entry and nothing else.
+ *   limit         wait up to 4 hours for a price 0.25 ATR better instead of paying the
+ *                 market price; price must trade THROUGH the order. Entry and targets
+ *                 then pay the maker fee. null = never filled, so no trade.
  */
-export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false, avgDown = null } = {}) {
+const LIMIT_ATR = 0.25, LIMIT_BARS = 16;
+/** A resting target order fills only when price goes a little beyond it. */
+const through = (b) => ({ ...b, high: Math.max(b.close, b.high * 0.9998), low: Math.min(b.close, b.low * 1.0002) });
+
+export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false, avgDown = null, limit = false } = {}) {
   const [slip, taker, maker_] = free ? [0, 0, 0] : [SLIP, TAKER, MAKER];
   const dir = sideOf(c);
   const long = dir === 1;
-  const entry = bars[0].open * (1 + dir * slip);
-  const slDist = Math.abs(c.price - c.sl);
   const A = c.atrVal;
+  let entry = bars[0].open * (1 + dir * slip), start = 0;
+  if (limit) {
+    entry = bars[0].open - dir * LIMIT_ATR * A;
+    start = bars.slice(0, LIMIT_BARS).findIndex(x => (long ? x.low < entry : x.high > entry));
+    if (start < 0) return null;
+  }
+  const wait = start / 4, target = limit ? maker_ : taker;
+  // A divergence is wrong beyond its own low or high, wherever we got in.
+  const slDist = c.stopIsLevel ? (entry - c.sl) * dir : Math.abs(c.price - c.sl);
+  if (!(slDist > 0)) return null;
   const book = ledger(dir);
   const plan = { tranche2: { filled: false } };
   const pos = {
@@ -106,20 +122,21 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
   const tighten = (level) => { pos.sl = long ? Math.max(pos.sl, level) : Math.min(pos.sl, level); };
   const reached = (bar, level) => (long ? bar.high >= level : bar.low <= level);
   const isMR = c.setupType === "mean-reversion";
-  book.open(avgDown ? FIRST_ENTRY_SHARE : 0.40, entry, taker);
+  book.open(avgDown ? FIRST_ENTRY_SHARE : 0.40, entry, target);
   let t3 = false, averaged = false;
 
-  const n = Math.min(MAX_HOLD * 4, bars.length);
-  for (let i = 0; i < n; i++) {
-    const bar = bars[i];
-    const hours = (i + 1) / 4;
+  const n = Math.min(start + MAX_HOLD * 4, bars.length);
+  for (let i = start; i < n; i++) {
+    // On the fill bar only the bad extreme counts: the good one may have come first.
+    const bar = !limit ? bars[i] : i > start ? through(bars[i]) : { ...bars[i], [long ? "high" : "low"]: long ? Math.min(bars[i].close, entry) : Math.max(bars[i].close, entry) };
+    const hours = (i - start + 1) / 4;
     pos.openedAt = Date.now() - hours * HOUR;
     // 1. The stop that was already in place, assumed to come first. A gap through
     //    it fills at the open, not at the stop.
     if (long ? bar.low <= pos.sl : bar.high >= pos.sl) {
-      const fill = i > 0 && (long ? bar.open < pos.sl : bar.open > pos.sl) ? bar.open : pos.sl;
+      const fill = i > start && (long ? bar.open < pos.sl : bar.open > pos.sl) ? bar.open : pos.sl;
       book.close(1, fill * (1 - dir * slip), taker);
-      return { averaged, exit: fill, net: book.net(), hours, reason: "stop" };
+      return { averaged, wait, exit: fill, net: book.net(), hours, reason: "stop" };
     }
     // 2. Scale-ins.
     const add = (weight, trigger) => {
@@ -142,19 +159,19 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
     const r = checkGraduatedExit(pos, bar.close, long ? bar.high : bar.close, long ? bar.close : bar.low, bar.atr || A / 2);
     for (const pc of r.partialCloses || []) {
       const level = pos.tpLevels[pc.reason.startsWith("tp1") ? "tp1" : "tp2"].price;
-      book.close(pc.pct, level, taker);
+      book.close(pc.pct, level, target);
     }
     if (r.exit) {
       const fill = r.reason === "take-profit-full" ? pos.tp : r.reason === "tp3-target" ? pos.tpLevels.tp3.price
         : r.reason === "stop-loss" ? pos.sl : bar.close;
       // partials booked in the same bar are reported only on non-exit results
-      book.close(1, fill, taker);
-      return { averaged, exit: fill, net: book.net(), hours, reason: r.reason };
+      book.close(1, fill, r.reason.startsWith("t") ? target : taker);
+      return { averaged, wait, exit: fill, net: book.net(), hours, reason: r.reason };
     }
     // 4. End-of-bar rules.
     if (checkSaysExit(check, pos, bar, hours)) {
       book.close(1, bar.close * (1 - dir * slip), taker);
-      return { averaged, exit: bar.close, net: book.net(), hours, reason: "position-check" };
+      return { averaged, wait, exit: bar.close, net: book.net(), hours, reason: "position-check" };
     }
     if (isMR) {
       const m = checkMeanReversionExit(pos, bar.close, A, hours);
@@ -174,7 +191,7 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
     }
   }
   book.close(1, bars[n - 1].close * (1 - dir * slip), taker);
-  return { averaged, exit: bars[n - 1].close, net: book.net(), hours: n / 4, reason: "max-age" };
+  return { averaged, wait, exit: bars[n - 1].close, net: book.net(), hours: (n - start) / 4, reason: "max-age" };
 }
 
 /** Yesterday's MR plan: one entry, most off at the mean, rest at the far side. */
@@ -282,6 +299,72 @@ export function levelsNear(c, win, win4) {
   return { back: dist.some(d => d <= 0 && d >= -1), ahead: dist.some(d => d > 0 && d <= 1) };
 }
 
+/**
+ * RSI divergence with both lows (or highs) taken at the SAME candles.
+ * Long: price makes a lower low while RSI makes a higher low, the first one below 40.
+ * Short: price makes a higher high while RSI makes a lower high, the first above 60.
+ * `side` confirms a swing: that many candles on each side. `fresh` = candles since.
+ */
+export function rsiDivergence(direction, win, { side = 2, fresh = 6, span = 40 } = {}) {
+  const long = direction === "long", n = win.length;
+  if (n < 60) return null;
+  const rsi = rsiSeries(win.map(c => c.close), 14);
+  const v = (i) => (long ? win[i].low : -win[i].high), r = (i) => (long ? rsi[i] : 100 - rsi[i]);
+  const swing = (i) => { for (let k = 1; k <= side; k++) if (!(v(i) < v(i - k) && v(i) <= v(i + k))) return false; return true; };
+  let last = -1;
+  for (let i = n - 1 - side; i >= n - side - fresh; i--) if (swing(i)) { last = i; break; }
+  if (last < 0) return null;
+  for (let i = last - 5; i >= Math.max(side + 14, last - span); i--) {
+    if (!swing(i)) continue;
+    // Only the nearest earlier swing counts, or some pair always fits.
+    if (v(last) < v(i) && r(last) > r(i) + 2 && r(i) < 40) return { level: long ? win[last].low : win[last].high, at: win[last].time };
+    return null;
+  }
+  return null;
+}
+/** Has the 15m chart already broken its last small swing in the trade's direction? */
+export function brokeSwing(direction, win) {
+  const long = direction === "long", n = win.length, h = (i) => (long ? win[i].high : -win[i].low);
+  for (let i = n - 4; i >= Math.max(3, n - 28); i--) {
+    if (h(i) > h(i - 1) && h(i) > h(i - 2) && h(i) >= h(i + 1) && h(i) >= h(i + 2)) return (long ? win[n - 1].close : -win[n - 1].close) > h(i);
+  }
+  return false;
+}
+/**
+ * The entry decided on 15m. The 1h chart has picked the coin and direction; now wait up
+ * to 4 hours for a dip of at least 0.25 ATR and for 15m to turn back up through its last
+ * small high. The stop goes just under that dip. Mirrored for shorts. Null = no trade.
+ * `near15` = 15m candles before the signal, `future` = those after it.
+ */
+export function entryOn15(c, near15, future) {
+  const long = c.signal === "long", dir = long ? 1 : -1, A = c.atrVal;
+  const seen = near15.slice(-40);
+  let dip = c.price;
+  for (let k = 0; k < Math.min(LIMIT_BARS, future.length - 1); k++) {
+    const b = future[k];
+    seen.push(b);
+    dip = long ? Math.min(dip, b.low) : Math.max(dip, b.high);
+    if ((dip - c.sl) * dir <= 0) return null; // the plan is already wrong
+    if ((c.price - dip) * dir < 0.25 * A || !brokeSwing(c.signal, seen)) continue;
+    const price = b.close, sl = dip - dir * 0.1 * A, risk = (price - sl) * dir / A;
+    if (risk > 2.5) return null;
+    return { at: k + 1, cand: { ...c, price, stopIsLevel: true, sl: risk >= 0.5 ? sl : price - dir * 0.5 * A } };
+  }
+  return null;
+}
+/** One proposal from a divergence, stop just beyond its low or high. Null if the stop is silly. */
+function divergenceTrade(direction, div, price, A) {
+  const dir = direction === "long" ? 1 : -1, sl = div.level - dir * 0.25 * A, risk = (price - sl) * dir / A;
+  if (!(risk >= 0.5 && risk <= 2.5)) return null;
+  return { signal: direction, setupType: "rsi-divergence", price, atrVal: A, sl, stopIsLevel: true, tp: price + dir * A * 5.5, score: 5, reasons: ["rsi-divergence"] };
+}
+
+function timedTrade(cand, near15, future, check) {
+  const e = entryOn15(cand, near15, future);
+  const r = e && simTrend(e.cand, future.slice(e.at), { check, avgDown: () => false });
+  return r && { net: r.net, held: e.at / 4 + r.hours };
+}
+
 // ── Statistics ───────────────────────────────────────────────────────────────
 export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
 
@@ -299,11 +382,12 @@ export function weekBootstrap(a, b, rounds = 2000) {
   add(a, 0); add(b, 2);
   const weeks = [...cells.values()];
   const rand = rng(42);
-  const out = [];
+  const out = [], n = weeks.length, flat = new Float64Array(n * 4);
+  weeks.forEach((c, i) => flat.set(c, i * 4));
   for (let r = 0; r < rounds; r++) {
-    let s = [0, 0, 0, 0];
-    for (let i = 0; i < weeks.length; i++) { const c = weeks[Math.floor(rand() * weeks.length)]; for (let k = 0; k < 4; k++) s[k] += c[k]; }
-    if (s[1] && s[3]) out.push(s[0] / s[1] - s[2] / s[3]);
+    let av = 0, an = 0, bv = 0, bn = 0;
+    for (let i = 0; i < n; i++) { const o = Math.floor(rand() * n) * 4; av += flat[o]; an += flat[o + 1]; bv += flat[o + 2]; bn += flat[o + 3]; }
+    if (an && bn) out.push(av / an - bv / bn);
   }
   out.sort((x, y) => x - y);
   return out.length ? [out[Math.floor(out.length * 0.025)], out[Math.floor(out.length * 0.975)]] : [NaN, NaN];
@@ -512,7 +596,7 @@ export function unpack(a) {
 const breathe = () => new Promise(r => setImmediate(r));
 
 /** packed: symbol → pack(15m candles). Only one coin is unpacked at a time. */
-export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false } = {}) {
+export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false, divergences = false } = {}) {
   const coins = new Map();
   for (const [k, v] of packed) { coins.set(k, aggregate(unpack(v), 4, BAR)); await breathe(); }
   // Cross-coin context first: each coin's 7-day return rank, and breadth.
@@ -565,7 +649,7 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
       const T = c[i].time + HOUR;
       const e4 = end4(T), e15 = end15(T);
       const label = labels.get(T)?.fixed;
-      if (tradesOnly && (label === "sideways" ? busy.own > T : busy.trend > T && busy["momentum-off"] > T)) continue;
+      if (tradesOnly && !divergences && (label === "sideways" ? busy.own > T : busy.trend > T && busy["momentum-off"] > T)) continue;
       if (!label || c[i + 1].time !== T) continue; // skip gaps in the data
       const win = c.slice(i - WARMUP + 1, i + 1);
       const win4 = c4.slice(Math.max(0, e4 - 200), e4);
@@ -595,13 +679,42 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         const agrees = (xs) => macd(xs.map(x => x.close)).histogram * dir > 0;
         const fib = fibRetrace(cand.signal, win);
         const left = start + Math.round(now.hours * 4);
+        const waiting = divergences && simTrend(cand, future, { check, limit: true, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
         push(group, cand, {
+          ...(divergences ? { limit: waiting && { net: waiting.net, held: waiting.wait + waiting.hours }, div1h: !!rsiDivergence(cand.signal, win.slice(-120)), div15: !!rsiDivergence(cand.signal, near15, { side: 3, fresh: 8 }) } : {}),
+          ...(divergences ? { timed: timedTrade(cand, near15, future, check) } : {}),
           ...levelsNear(cand, win, win4), reason: now.reason, held: now.hours,
           after: afterExit(cand.signal, now.exit, cand.atrVal, fine.slice(left, left + WATCH_HOURS * 4)),
           old: old.net, once: simTrend(cand, future, { check, avgDown: () => false }).net, now: now.net, averaged: now.averaged,
           m15: agrees(near15), m30: agrees(aggregate(near15, 2, BAR)), fib: fib !== null && fib >= 0.382 && fib <= 0.618
         }, now);
       };
+
+      // RSI divergence, in every market. These trade against the last move, so the
+      // 15m position check (momentum against us) would close them at once: only
+      // their own stop, targets and age end them, and nothing is added.
+      if (divergences) {
+        const near15 = fine.slice(Math.max(0, start - 200), start), price = win.at(-1).close, one = { avgDown: () => false };
+        const A = atr(win.slice(-100).map(x => x.high), win.slice(-100).map(x => x.low), win.slice(-100).map(x => x.close), 14);
+        for (const signal of A > 0 ? ["long", "short"] : []) {
+          const hour = rsiDivergence(signal, win.slice(-120)), quarter = rsiDivergence(signal, near15, { side: 3, fresh: 8 });
+          const timed = hour && (quarter || brokeSwing(signal, near15));
+          for (const [name, div, on] of [["div-both", hour, timed], ["div-1h", hour, hour], ["div-15m", quarter, quarter]]) {
+            if (!on || !free(name)) continue;
+            const cand = divergenceTrade(signal, div, price, A);
+            const now = cand && simTrend(cand, future, one);
+            if (!now) continue;
+            const w = simTrend(cand, future, { ...one, limit: true }), dir = sideOf(cand), fib = fibRetrace(signal, win);
+            const agrees = (xs) => macd(xs.map(x => x.close)).histogram * dir > 0;
+            push(name, cand, {
+              ...levelsNear(cand, win, win4), reason: now.reason, held: now.hours, now: now.net, base: now.net,
+              limit: w && { net: w.net, held: w.wait + w.hours }, div1h: !!hour, div15: !!quarter,
+              m15: agrees(near15), m30: agrees(aggregate(near15, 2, BAR)), fib: fib !== null && fib >= 0.382 && fib <= 0.618
+            }, now);
+          }
+        }
+        if (label === "sideways" ? busy.own > T : busy.trend > T && busy["momentum-off"] > T) continue;
+      }
 
       // Sideways idea: Bitcoin is flat, but this coin trends by itself. Scored and
       // gated exactly as a bull/bear trade, using the coin's own direction.
@@ -1059,6 +1172,11 @@ async function finalTests(events, { coins, to, store, say }) {
   return `${three.text}\n${decision(readTest1(), two.passed, three.passed)}\n=== END OF RESEARCH ===`;
 }
 
+async function lastTest(events, { store, say }) {
+  const { addNewData } = await import("./combined-research.js"), { lastReport } = await import("./last-research.js");
+  return `${await lastReport(events, await addNewData(events, { store, say }))}\n=== END OF RESEARCH ===`;
+}
+
 async function main() {
   // Railway checks /health on every service built from this repo.
   let status = "starting";
@@ -1100,8 +1218,8 @@ async function main() {
   const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
-  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY });
-  const text = TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
+  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY, divergences: LAST });
+  const text = LAST ? await lastTest(events, { store, say }) : TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
     weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),
     baskets: Object.fromEntries([

@@ -25,14 +25,14 @@ import { HOUR, line, mean, verdict } from "./research.js";
 export const JUDGE_FROM = Date.parse("2025-01-01T00:00:00Z");
 const MIN_LEARN = 300, SLOTS = 10, PER_SIDE = 7;
 const UNSIGNED = new Set(["oi24h", "oi72h", "vol168h"]);   // mean the same for longs and shorts
-const NEW_DATA = FEATURES.filter(f => !/^(ret|vol)/.test(f));
-const CHART = ["m15", "m30", "fib", "back", "ahead", "score", "strength", "agreement", "short", "sideways", "momentum", "ret24h", "ret72h", "ret168h", "vol168h"];
+export const NEW_DATA = FEATURES.filter(f => !/^(ret|vol)/.test(f));
+export const CHART = ["m15", "m30", "fib", "back", "ahead", "score", "strength", "agreement", "short", "sideways", "momentum", "ret24h", "ret72h", "ret168h", "vol168h"];
 const yes = (x) => (x === null || x === undefined ? NaN : x ? 1 : 0);
 
 /** All inputs of one proposal, seen from its own side: plus = in the trade's favour. */
 export function inputsOf(e, known = {}) {
   const dir = e.signal === "long" ? 1 : -1, out = {
-    m15: yes(e.m15), m30: yes(e.m30), fib: yes(e.fib), back: yes(e.back), ahead: yes(e.ahead), score: e.score,
+    m15: yes(e.m15), m30: yes(e.m30), div1h: yes(e.div1h), div15: yes(e.div15), divergence: e.setup === "rsi-divergence" ? 1 : 0, fib: yes(e.fib), back: yes(e.back), ahead: yes(e.ahead), score: e.score,
     strength: e.rank === null || e.rank === undefined ? NaN : dir * (e.rank - 0.5),
     agreement: e.breadth === null || e.breadth === undefined ? NaN : dir * (e.breadth - 0.5),
     short: dir < 0 ? 1 : 0, sideways: e.regime === "sideways" ? 1 : 0, momentum: e.group === "momentum-off" ? 1 : 0
@@ -75,23 +75,26 @@ export async function addNewData(events, { get = getFile, store, say = () => {} 
 }
 
 /** Which proposals does the model take? Learns only from trades closed before the month. */
-export function choose(events, names, judgeFrom = JUDGE_FROM) {
+export function choose(events, names, judgeFrom = JUDGE_FROM, prune = null) {
   const all = [...events].sort((a, b) => a.t - b.t).map(e => ({ e, end: e.t + e.held * HOUR, x: inputsOf(e, e.known) }));
-  const taken = [], offered = [], fits = [];
+  const taken = [], offered = [], fits = [], refused = new Set();
   let month = null, model = null;
   for (const p of all) {
     if (p.e.t < judgeFrom) continue;
     if (monthOf(p.e.t) !== month) {
       month = monthOf(p.e.t);
       const start = Date.parse(`${month}-01T00:00:00Z`);
-      model = fit(all.filter(q => q.end + HOUR <= start), names);
-      if (model) fits.push({ month, w: model.w });
+      const past = all.filter(q => q.end + HOUR <= start);
+      const rule = prune ? prune(past.map(q => q.e)) : { keep: () => true, dropped: [] };
+      model = fit(past.filter(q => rule.keep(q.e)), names);
+      if (model) { model.keep = rule.keep; fits.push({ month, w: model.w, dropped: rule.dropped }); }
     }
     if (!model) continue;
     offered.push(p.e);
-    if (model.score(p.x) >= model.bar) taken.push(p.e);
+    if (!model.keep(p.e)) refused.add(p.e);
+    if (model.keep(p.e) && model.score(p.x) >= model.bar) taken.push(p.e);
   }
-  return { taken: withLimits(taken), offered, fits, names };
+  return { taken: withLimits(taken), offered, fits, names, keptAt: (e) => !refused.has(e) };
 }
 function fit(past, names) {
   if (past.length < MIN_LEARN) return null;
@@ -124,7 +127,7 @@ export function judgeTrades(list) {
   const passed = r.word === "BETTER" && years.length >= 2 && years.every(([, v]) => mean(v.map(e => e.now)) > 0);
   return { ...r, xs, years, passed };
 }
-function lines(name, list) {
+export function lines(name, list) {
   if (!list.length) return [`  ${name}: no trades`];
   const r = judgeTrades(list);
   return [line(name, r.xs),

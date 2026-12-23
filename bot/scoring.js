@@ -5,6 +5,7 @@ import {
   MR_MIN_STOP_DISTANCE_PCT,
   MR_SL_ATR_MULT,
   REGIME_SIGNAL_MULTIPLIERS,
+  REMOVED_SIGNALS,
 } from "./config.js";
 import { fetchCandles } from "./market-data.js";
 import { trimToClosedCandles } from "./runner-utils.js";
@@ -346,7 +347,7 @@ export function score4H(candles4h) {
 
   const obv4 = obv(c4, v4);
   const obvDiv4 = detectOBVDivergence(c4, obv4, 30);
-  if (obvDiv4.type === "bullish") {
+  if (obvDiv4.type === "bullish" && !REMOVED_SIGNALS.has("4h-obv-div-bull")) {
     bullScore += 1;
     signals.push("4h-obv-div-bull");
   }
@@ -534,7 +535,7 @@ export function scoreFromData(symbol, candles1h, candles4h, regime, state) {
     const TIERS = { weak: 0.5, medium: 1, strong: 2 };
 
     const add = (cond, name, isLong, weight = TIERS.medium) => {
-      if (!cond || disabled.includes(name)) return;
+      if (!cond || disabled.includes(name) || REMOVED_SIGNALS.has(name)) return;
       const dynMult = getSignalMultiplier(name, state, regime?.label);
       const effectiveWeight = weight * dynMult;
       if (effectiveWeight < 0.12) return;
