@@ -280,7 +280,7 @@ export const RELIABLE_SIGNAL_N = 15;
 
 export function getRecalibrationState(state, getApprovalStatsFn) {
   let wins = 0, count = 0;
-  for (const route of ["auto", "claude", "confluence-override"]) {
+  for (const route of ["auto", "claude", "confluence-override", "learning"]) {
     const s = getApprovalStatsFn(state.trades || [], route);
     if (!s) continue;
     wins  += s.winRate * s.count;

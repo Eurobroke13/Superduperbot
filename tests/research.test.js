@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HOUR, fetchHistory, labelHours, pack, replayShared, simMr, simTrend, to4h, unpack, verdict, weekBootstrap } from "../research.js";
+import { HOUR, cameBack, cause, diagnose, fetchHistory, firstMove, indicatorsOf, labelHours, pack, replayShared, simMr, simTrend, to4h, unpack, verdict, weekBootstrap, weeklyStrength } from "../research.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} !== ${b}`);
 const bar = (open, high, low, close) => ({ open, high, low, close });
@@ -111,4 +111,55 @@ test("both bots together: one account, live limits, slots freed when trades end"
 test("packed candles come back unchanged", () => {
   const c = [{ time: 1798015851490, open: 1.5, high: 2, low: 1, close: 0.00001234, volume: 9e9 }, { time: 2, open: 1, high: 1, low: 1, close: 1, volume: 0 }];
   assert.deepEqual(unpack(pack(c)), c);
+});
+
+test("before-costs runs charge nothing", () => {
+  near(simTrend(long(), [bar(100, 100.2, 97, 97.5)], { free: true }).net, -0.8);
+});
+
+test("entry quality and stopped-too-early, both directions", () => {
+  const c = long(), s = { ...c, signal: "short" };
+  const up = [bar(100, 100.5, 99.5, 100), bar(100, 101.2, 100, 101)];
+  assert.deepEqual([firstMove(c, up), firstMove(s, up)], [1, 0]);
+  assert.equal(firstMove(c, [bar(100, 101, 99, 100)]), null);
+  const bars = [bar(100, 100, 97, 98), bar(98, 102.5, 98, 102)];
+  assert.equal(cameBack(c, bars, { reason: "stop", hours: 0.25 }), 1);
+  assert.equal(cameBack(c, bars.slice(0, 1), { reason: "stop", hours: 0.25 }), 0);
+  assert.equal(cameBack(c, bars, { reason: "tp3-target", hours: 0.25 }), null);
+});
+
+test("names and causes", () => {
+  assert.deepEqual(indicatorsOf(["time(+0.2)", "h4-bull", "15m-green-cascade(3)", "h4-bull"]), ["h4-bull", "15m-green-cascade"]);
+  const evs = (base, gross, right) => Array.from({ length: 400 }, (_, i) => ({ t: i * 20 * HOUR, base: base + Math.sin(i * 12.9898), gross: gross + Math.sin(i * 12.9898), right: (i * 7) % 100 < right ? 1 : 0 }));
+  assert.match(cause(evs(1, 1.5, 50)), /^MAKES/);
+  assert.match(cause(evs(-0.5, 0.5, 50)), /^FEES/);
+  assert.match(cause(evs(-1, -0.5, 70)), /^EXIT/);
+  assert.match(cause(evs(-1, -0.5, 30)), /^ENTRY/);
+  assert.match(cause(evs(-1, 0.01, 50)), /^NO EDGE/);
+});
+
+test("diagnosis: finds a planted bad indicator, and only on the recent year may it be chosen", () => {
+  const cut = 400 * 24 * HOUR;
+  const noise = (i) => Math.sin(i * 12.9898);
+  const events = Array.from({ length: 4000 }, (_, i) => {
+    const poison = i % 4 === 0, lucky = i % 5 === 0;
+    const t = i * 4.8 * HOUR;
+    const v = noise(i) - (poison ? 2 : 0) - (lucky && t >= cut ? 1.5 : 0) + (lucky && t < cut ? 1.5 : 0);
+    return { group: "trend", t, sym: `C${i % 9}-USDT-SWAP`, regime: "bull", signal: "long", setup: "trend", score: 6, tags: ["ok", ...(poison ? ["poison"] : []), ...(lucky ? ["fluke"] : [])],
+      base: v, gross: v + 0.1, right: 0.5, back: 0, beTp: v, checked: v, reversed: -v, fixed: { net: v, hours: 2, wait: 0 }, live: { net: v, hours: 2, wait: 0 } };
+  });
+  const text = diagnose(events, cut).join("\n");
+  assert.match(text, /poison \(bull long\).*BAD IN BOTH YEARS/);
+  assert.match(text, /fluke \(bull long\).*flipped: luck/);
+  assert.match(text, /Fix 1[\s\S]*?→ BETTER/);
+});
+
+test("weekly strength: market-neutral, charges costs, uses no future prices to rank", () => {
+  const DAY = 24 * HOUR, from = 70 * DAY;
+  const mk = (drift) => pack(Array.from({ length: 140 * 96 }, (_, i) => { const p = 100 * Math.exp(drift * i / 96); return { time: i * DAY / 96, open: p, high: p, low: p, close: p, volume: 1 }; }));
+  const same = weeklyStrength(new Map(Array.from({ length: 20 }, (_, i) => [`S${i}`, mk(0.01)])), from, 140 * DAY, 7);
+  assert.equal(same.length, 10);
+  same.forEach(w => near(w.v, -0.16));
+  const spread = weeklyStrength(new Map(Array.from({ length: 20 }, (_, i) => [`S${i}`, mk((i - 10) / 1000)])), from, 140 * DAY, 28);
+  assert.ok(spread.every(w => w.v > 0));
 });

@@ -38,6 +38,10 @@ export const HIGH_CONVICTION_OVERRIDE = 6;
 // so these gates shrink the bot to its demonstrated edge rather than re-tuning
 // thresholds. Flip any flag to false to restore the prior behavior.
 export const REQUIRE_CLAUDE_APPROVAL = true;  // no blind auto-approval; route entries through Claude
+// Until this many positions have closed, a fixed rule decides instead of Claude:
+// his rules demand a track record, so after a reset he refused everything and no
+// track record could ever form. Paper account only.
+export const LEARNING_POSITIONS      = 50;
 export const DISABLE_MOMENTUM_SETUPS = true;  // block "momentum" setupType entries
 export const SHORTS_BEAR_ONLY        = true;  // block trend/momentum shorts outside bear (MR shorts exempt)
 
@@ -69,6 +73,9 @@ export const MR_SL_ATR_MULT = 1.2;
 // main server and the runner. Read at call time so tests can toggle them.
 const flag = (name) => process.env[name] !== "false";
 export const mrFlags = {
+  // OFF unless MR_TRADING=true: every version of the sideways trades lost money
+  // in the Dec 2026 research (2,787 trades). Open ones are still managed.
+  get trading()     { return process.env.MR_TRADING === "true"; },
   get singleEntry() { return flag("MR_SINGLE_ENTRY"); },   // no scale-in, no DCA
   get meanTp()      { return flag("MR_MEAN_TP"); },        // 65% at the mean, rest at far side
   get rangeCheck()  { return flag("MR_RANGE_CHECK"); },    // choppiness + touches
