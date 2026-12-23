@@ -1,5 +1,6 @@
 import {
   DISABLE_MOMENTUM_SETUPS,
+  LEARNING_POSITIONS,
   ENTRY_THRESHOLD,
   FUNDING_SETTLEMENT_HOURS,
   HIGH_CONVICTION_OVERRIDE,
@@ -87,6 +88,8 @@ import {
 } from "./entry-improvements.js";
 
 import {
+  closedPositions,
+  learningDecision,
   applyBearShort15m,
   applyBullTrend15m,
   applyClaudeSpendGuardrail,
@@ -1124,6 +1127,9 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     incrementCount(scanSummary.blockedByReason, reason);
     console.log(`[${c.symbol}] MR blocked: ${reason}${detail ? ` (${detail})` : ""}`);
   };
+  if (!mrFlags.trading) {
+    for (const c of topSignals) if (c.score > 0 && c.setupType === "mean-reversion") blockMr(c, "mr-paused");
+  }
   const mrCandidates = topSignals.filter(c => c.score > 0 && c.setupType === "mean-reversion");
   if (mrCandidates.length > 0 && mrFlags.btcShock) {
     let btc = { shock: false };
@@ -1308,12 +1314,13 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   }
   for (const candidate of toConsider) consideredSet.add(candidate.symbol);
 
+  const learning = env.LIVE_MODE !== "true" && closedPositions(state) < LEARNING_POSITIONS;
   const { autoList, claudeList, decisions: routingDecisions } = routeToApprovalLists(toConsider, {
     regime, state,
     autoApproveSignalFn: autoApproveFn,
     checkCorrelationExposureFn: checkCorrelationExposure,
     checkMinRRFn: checkMinRR,
-    shouldSkipClaudeFn: shouldSkipClaude
+    shouldSkipClaudeFn: learning ? () => false : shouldSkipClaude
   });
   for (const { candidate, outcome, reason, extra } of routingDecisions) {
     console.log(`[${candidate.symbol}] Blocked: ${reason}`);
@@ -1391,7 +1398,18 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
     }
   }
 
-  if (preFiltered.length > 0) {
+  if (learning && preFiltered.length > 0) {
+    console.log(`[LEARNING] ${closedPositions(state)}/${LEARNING_POSITIONS} positions closed: fixed rule decides, Claude is not asked`);
+    let taken = 0;
+    for (const c of preFiltered) {
+      const d = taken >= 2 ? { take: false, reason: "2 per run" } : learningDecision(c);
+      const staged = d.take && await _stageCandidateEntry({ ...c, overrideSizeMult: 0.5 }, "learning", state, livePrices, env, { notifyTrade, sendTelegram, scanSummary });
+      if (staged) taken++;
+      console.log(`[${c.symbol}] ${staged ? "Taken" : "Not taken"}: ${d.reason}`);
+      if (staged) finalizeDecision(c, stagedOutcome(staged), null, { approvalType: "learning" });
+      else finalizeDecision(c, d.take ? "skipped" : "rejected", d.take ? "entry-not-staged" : "learning-rule", { approvalType: "learning" });
+    }
+  } else if (preFiltered.length > 0) {
     try {
       const claudeResult = await claudeBatchAnalysis({
         headlines: [],

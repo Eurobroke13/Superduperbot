@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+process.env.MR_TRADING = "true"; // paused by default since the Dec 2026 research
 process.env.DATABASE_URL = process.env.DATABASE_URL || "postgres://test:test@127.0.0.1:1/test";
 const { choppinessIndex } = await import("../bot/indicators.js");
 const mr = await import("../bot/mean-reversion.js");
@@ -306,12 +307,14 @@ test("off-switches restore market entry", () => {
 // ── Whole path through runBot ────────────────────────────────────────────────
 
 const SYM = "AAA-USDT-SWAP";
+// 50 old, neutral trades: the learning phase is over, so Claude decides again.
+const past = () => Array.from({ length: 50 }, () => ({ symbol: "OLD", setupType: "old", approvalType: "old", pnl: 0, closedAt: "2026-01-01T00:00:00Z" }));
 function world(over = {}) {
   const w = {
     price: 95.5, oi: null, btc: btc15([calm, calm, calm, calm]), messages: [], scored: true, c15: null, ...over
   };
   w.state = {
-    cash: 10000, positions: {}, trades: [], _pendingTrades: [], runCount: 0, tokenUsage: { input: 0, output: 0 },
+    cash: 10000, positions: {}, trades: past(), _pendingTrades: [], runCount: 0, tokenUsage: { input: 0, output: 0 },
     lastRegime: { label: "sideways", refreshedAt: new Date().toISOString() }
   };
   w.deps = {
@@ -358,16 +361,16 @@ test("runBot: queued is not opened, then fills, takes the mean, runs to the far 
 
   w.price = 98.1;
   await w.run();
-  assert.equal(w.state.trades[0].reason, "partial-mr-mean");
-  assert.equal(w.state.trades[0].exitPrice, 98);
+  assert.equal(w.state.trades[50].reason, "partial-mr-mean");
+  assert.equal(w.state.trades[50].exitPrice, 98);
 
   w.price = pos.mrPlan.farTarget + 0.1;
   await w.run();
-  assert.equal(w.state.trades[1].reason, "mr-far-target");
+  assert.equal(w.state.trades[51].reason, "mr-far-target");
   assert.equal(Object.keys(w.state.positions).length, 0);
   near(w.state.cash - 10000, w.state.trades.reduce((s, t) => s + t.pnl, 0), 1e-4);
   assert.deepEqual(w.messages.map(m => m[0]), ["OPEN", "PARTIAL", "CLOSE"]);
-  near(w.messages[2][1].pnl, w.state.trades[1].pnl);
+  near(w.messages[2][1].pnl, w.state.trades[51].pnl);
 });
 
 const lastReason = (w) => w.state.decisionLog.at(-1).skipReason;
@@ -458,4 +461,47 @@ test("runBot: Claude is not asked when the trade could not open, nor twice for t
   assert.equal(asked, 1, "same setup within the hour: remembered by both services");
   first.ts -= 25 * 60000; await refused.run();
   assert.equal(asked, 2);
+});
+
+test("runBot: sideways trades are paused unless switched on", async () => {
+  process.env.MR_TRADING = "false";
+  try {
+    const w = world();
+    await w.run();
+    assert.equal(lastReason(w), "mr-paused");
+    assert.deepEqual([w.state.pendingLimits?.[SYM], Object.keys(w.state.positions).length], [undefined, 0]);
+  } finally { process.env.MR_TRADING = "true"; }
+});
+
+test("runBot: with no track record a fixed rule decides at half size, without Claude", async () => {
+  const start = (over = {}, env = {}) => {
+    const w = world();
+    w.state.trades = [];
+    w.state.lastRegime.label = "bull";
+    w.asked = 0;
+    w.deps.claudeBatchAnalysis = async () => { w.asked++; return { journals: {}, validations: {} }; };
+    const c = w.deps._scoreSymbol;
+    w.deps._scoreSymbol = async () => ({ ...await c(), setupType: "trend", reasons: ["h4-bull", "volume", "ema-ribbon-bull", "time(+0.2)"], ...over });
+    w.run = () => runBot(env, w.deps);
+    return w;
+  };
+  const w = start();
+  w.state.claudeValidations = { [SYM]: { ts: Date.now(), approved: false, fingerprint: "x" } };
+  await w.run();
+  assert.equal(w.asked, 0);
+  const pos = w.state.positions[SYM];
+  assert.equal(pos?.approvalType, "learning", lastReason(w));
+
+  const few = start({ reasons: ["h4-bull", "volume", "time(+0.2)"] });
+  await few.run();
+  assert.equal(lastReason(few), "learning-rule");
+
+  const real = start({}, { LIVE_MODE: "true" });
+  await real.run();
+  assert.equal(real.asked, 1, "never on a live-money account");
+
+  const done = start();
+  done.state.trades = past();
+  await done.run();
+  assert.equal(done.asked, 1, "after 50 closed positions Claude decides again");
 });

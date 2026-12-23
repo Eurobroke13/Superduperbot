@@ -612,6 +612,20 @@ export function resolveClaudeValidations(claudeList, claudeResult, { getSetupFin
   return { cacheEntries, routing };
 }
 
+/** Positions fully closed so far; partial closes are part of the same position. */
+export const closedPositions = (state) => (state.trades || []).filter(t => !t.isPartial).length;
+
+/**
+ * Learning phase: no track record yet, so Claude has nothing to judge. A candidate
+ * that passed every other gate is taken at half size if 3+ real indicators agree
+ * (hour-of-day nudges do not count). Never on a live-money account.
+ */
+export function learningDecision(candidate) {
+  const real = (candidate.reasons || []).filter(r => !/^time\(/.test(r));
+  if (real.length < 3) return { take: false, reason: `only ${real.length} indicators` };
+  return { take: true, reason: `learning phase: ${real.length} indicators, score ${candidate.score.toFixed(1)}` };
+}
+
 /**
  * Recalibration confluence override — rule (b) of the recalibration framework
  * enforced in CODE, not prose.

@@ -414,7 +414,7 @@ likely up day. Now `<= 0.45`. Unanimous 3/3 bear still needs no confirmation.
 (n=37, 24% WR), unlabelled pre-late-May +$618 (n=285). The best 10 made +$6,170, the other 445 lost −$6,990: any
 idea that caps winners is suspect. Breakdown shorts were 0 for 8. Small samples — hypotheses, not findings.
 
-**`npm run research` (`research.js`)** tests ideas on ~12 months × 60 coins of OKX 15m candles. No trades, no
+**`npm run research` (`research.js`)** tests ideas on ~24 months × 60 coins of OKX 15m candles. No trades, no
 database. Compares each idea with today's rules: BETTER/WORSE needs 60+ trades a side, a week-block bootstrap 95%
 range clear of zero, and the same sign in both halves. **That rule was fixed before any results existed; don't
 loosen it.** `RESEARCH_COINS` / `RESEARCH_MONTHS` shrink a run. It serves plain text on `$PORT`, so it passes the
@@ -458,6 +458,34 @@ Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after
 - **Research:** new position-check comparisons and section 7, `replayShared` = both bots on one account with the live
   limits, without Claude. On random prices the position check once scored "BETTER" by $0.15 (it saves scale-in fees),
   so treat differences below ~$0.30 per $1,000 as nothing.
+
+---
+
+## Research Result, Pause, Learning Phase (23 Dec 2026)
+
+**First full research run (60 coins, 28 Dec 2025 → 23 Dec 2026, per $1,000, after costs):** today's rules lose. Both bots
+on one account: 3,004 trades, -$0.65 each, about -$161 a month; bull -$1.08, sideways -$1.09, bear +$0.76 (not proven).
+Position check on trend trades: BETTER, +$0.28 (small; the same check gains $0.10-0.18 on RANDOM prices, by paying fewer scale-in fees). Stop to entry only at the first target:
+-$0.46 → +$0.59, NO PROOF. The 22 Dec sideways exits (-$2.25 vs -$1.40) and range check (-$3.38 allowed vs -$1.38
+blocked) leaned the WRONG way. Score 8+ was the worst band (-$2.05) and gets the most leverage.
+
+- **Sideways trades are paused** (`mrFlags.trading`, reason `mr-paused`). `MR_TRADING=true` on BOTH services brings them
+  back. Non-MR setups are already blocked in sideways, so the bot simply waits there.
+- **Learning phase** (`LEARNING_POSITIONS = 50` closed positions, `learningDecision`): after the 22 Dec reset there was no
+  history, and Claude's framework says DEFAULT = REJECT without one, so he refused all 6 candidates in 90 minutes and
+  always would have. Until 50 positions have closed, a fixed rule decides (every gate passed + 3 real indicators), half
+  size, max 2 per run, `approvalType: "learning"`, no Claude call. Never when `LIVE_MODE=true`.
+- **Research now covers 2 years.** Sections 1-7 run on the EARLIER year. 8: each play, with the cause (ENTRY / EXIT /
+  FEES / NO EDGE, only when proven). 9: each indicator against other trades of the same market and direction, both years. 10: fixes chosen on the
+  recent year, judged only on the earlier one. 11: weekly long-strongest / short-weakest portfolio.
+  **Never pick a fix from the same year that judges it.** Switch nothing on unless section 10 says BETTER, and note that
+  BETTER than a losing rule can still lose: read "Does any version make money".
+
+**Order book / new data, reviewed 23 Dec:** order-book imbalance predicts seconds, not hours, and its edge is far below
+taker fees; a bot that looks every 5 minutes cannot use it for direction. Its only sensible use here is as a safety check
+on entry (spread and depth). Better candidates for a bot of this speed: aggressive buy/sell flow at the quarter-hour
+(4-12h horizon), relative strength between coins, cross-coin funding. History for flow, open interest and long/short
+ratios is free at data.binance.vision.
 
 ---
 

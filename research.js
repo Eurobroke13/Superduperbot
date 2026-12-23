@@ -1,5 +1,5 @@
 // =============================================================================
-// STRATEGY RESEARCH — tests ideas on ~1 year of OKX prices. Places no trades,
+// STRATEGY RESEARCH — tests ideas on ~2 years of OKX prices. Places no trades,
 // touches no database, changes nothing in the live bot.
 //
 //   npm run research        (Railway one-off service, see CLAUDE.md)
@@ -33,7 +33,7 @@ import {
 
 export const HOUR = 3600000;
 const COINS = Number(process.env.RESEARCH_COINS || 60);
-const MONTHS = Number(process.env.RESEARCH_MONTHS || 12);
+const MONTHS = Number(process.env.RESEARCH_MONTHS || 24);
 const WARMUP = 500;                 // CANDLE_LIMIT: what the live scorer sees
 const MAX_HOLD = 168;               // live max age, hours
 const SLIP = 0.0003;
@@ -74,12 +74,14 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *               "tp1" = not before the first take-profit
  *   check(T)      true when the live position check, run on the 15m candle that
  *                 opened at T, says to get out; needs two candles inside the trade
+ *   free          no fees or slippage: shows what the idea earns before costs
  *   earlyTighten  today's rule that shrinks the stop after 3h / 6h of no progress
  */
-export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null } = {}) {
+export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false } = {}) {
+  const [slip, taker, maker_] = free ? [0, 0, 0] : [SLIP, TAKER, MAKER];
   const dir = sideOf(c);
   const long = dir === 1;
-  const entry = bars[0].open * (1 + dir * SLIP);
+  const entry = bars[0].open * (1 + dir * slip);
   const slDist = Math.abs(c.price - c.sl);
   const A = c.atrVal;
   const book = ledger(dir);
@@ -91,7 +93,7 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
   const tighten = (level) => { pos.sl = long ? Math.max(pos.sl, level) : Math.min(pos.sl, level); };
   const reached = (bar, level) => (long ? bar.high >= level : bar.low <= level);
   const isMR = c.setupType === "mean-reversion";
-  book.open(0.40, entry, TAKER);
+  book.open(0.40, entry, taker);
   let t3 = false;
 
   const n = Math.min(MAX_HOLD * 4, bars.length);
@@ -103,12 +105,12 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
     //    it fills at the open, not at the stop.
     if (long ? bar.low <= pos.sl : bar.high >= pos.sl) {
       const fill = i > 0 && (long ? bar.open < pos.sl : bar.open > pos.sl) ? bar.open : pos.sl;
-      book.close(1, fill * (1 - dir * SLIP), TAKER);
+      book.close(1, fill * (1 - dir * slip), taker);
       return { net: book.net(), hours, reason: "stop" };
     }
     // 2. Scale-ins.
     const add = (weight, trigger) => {
-      book.open(weight, (long ? Math.max(trigger, bar.open) : Math.min(trigger, bar.open)) * (1 + dir * SLIP), TAKER);
+      book.open(weight, (long ? Math.max(trigger, bar.open) : Math.min(trigger, bar.open)) * (1 + dir * slip), taker);
       pos.entryPrice = book.avg();
     };
     if (!plan.tranche2.filled && reached(bar, entry + dir * A * 0.5)) {
@@ -127,47 +129,48 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
     const r = checkGraduatedExit(pos, bar.close, long ? bar.high : bar.close, long ? bar.close : bar.low, bar.atr || A / 2);
     for (const pc of r.partialCloses || []) {
       const level = pos.tpLevels[pc.reason.startsWith("tp1") ? "tp1" : "tp2"].price;
-      book.close(pc.pct, level, TAKER);
+      book.close(pc.pct, level, taker);
     }
     if (r.exit) {
       const fill = r.reason === "take-profit-full" ? pos.tp : r.reason === "tp3-target" ? pos.tpLevels.tp3.price
         : r.reason === "stop-loss" ? pos.sl : bar.close;
       // partials booked in the same bar are reported only on non-exit results
-      book.close(1, fill, TAKER);
+      book.close(1, fill, taker);
       return { net: book.net(), hours, reason: r.reason };
     }
     // 4. End-of-bar rules.
     if (checkSaysExit(check, pos, bar, hours)) {
-      book.close(1, bar.close * (1 - dir * SLIP), TAKER);
+      book.close(1, bar.close * (1 - dir * slip), taker);
       return { net: book.net(), hours, reason: "position-check" };
     }
     if (isMR) {
       const m = checkMeanReversionExit(pos, bar.close, A, hours);
-      if (m.exit) { book.close(1, bar.close * (1 - dir * SLIP), TAKER); return { net: book.net(), hours, reason: m.reason }; }
+      if (m.exit) { book.close(1, bar.close * (1 - dir * slip), taker); return { net: book.net(), hours, reason: m.reason }; }
     }
     if (earlyTighten) {
       const e = checkEarlyReversalTighten(pos, bar.close, A, hours);
       if (e.tighten) tighten(e.newSl);
     }
   }
-  book.close(1, bars[n - 1].close * (1 - dir * SLIP), TAKER);
+  book.close(1, bars[n - 1].close * (1 - dir * slip), taker);
   return { net: book.net(), hours: n / 4, reason: "max-age" };
 }
 
 /** Yesterday's MR plan: one entry, most off at the mean, rest at the far side. */
-export function simMr(c, bars, { limit = true, check = null } = {}) {
+export function simMr(c, bars, { limit = true, check = null, free = false } = {}) {
+  const [slip, taker, maker_] = free ? [0, 0, 0] : [SLIP, TAKER, MAKER];
   const dir = sideOf(c);
   const long = dir === 1;
   const slDist = Math.abs(c.price - c.sl);
-  let entry = bars[0].open * (1 + dir * SLIP);
-  let fee = TAKER;
+  let entry = bars[0].open * (1 + dir * slip);
+  let fee = taker;
   let from = 0;
   if (limit) {
     // Live orders wait one hour and need price to trade THROUGH them.
     const want = mrLimitPrice(c.signal, bars[0].open, c.atrVal, c.mrRange);
     from = bars.slice(0, 4).findIndex(b => (long ? b.low < want : b.high > want));
     if (from < 0) return null;
-    entry = want; fee = MAKER;
+    entry = want; fee = maker_;
   }
   const plan = buildMrPlan({ ...c, price: entry }, c.mrRange);
   if (!plan || Math.abs(c.tp - entry) / slDist < 0.8) return null;
@@ -186,22 +189,51 @@ export function simMr(c, bars, { limit = true, check = null } = {}) {
     const hours = (i - from + 1) / 4;
     const high = fillBar && long ? bar.close : bar.high;
     const low = fillBar && !long ? bar.close : bar.low;
-    const r = checkMrPlanExit(pos, bar.close, high, low, hours, TAKER * 2);
-    for (const pc of r.partialCloses || []) book.close(pc.pct, pc.fillPrice, MAKER);
+    const r = checkMrPlanExit(pos, bar.close, high, low, hours, taker * 2);
+    for (const pc of r.partialCloses || []) book.close(pc.pct, pc.fillPrice, maker_);
     if (r.exit) {
       const fill = r.reason === "stop-loss" ? (long ? Math.min(stop, i > from ? bar.open : stop) : Math.max(stop, i > from ? bar.open : stop)) : r.fillPrice;
       const maker = r.liquidity === "maker";
-      book.close(1, maker ? fill : fill * (1 - dir * SLIP), maker ? MAKER : TAKER);
+      book.close(1, maker ? fill : fill * (1 - dir * slip), maker ? maker_ : taker);
       return { net: book.net(), hours, wait: from / 4, reason: r.reason };
     }
     if (checkSaysExit(check, pos, bar, hours)) {
-      book.close(1, bar.close * (1 - dir * SLIP), TAKER);
+      book.close(1, bar.close * (1 - dir * slip), taker);
       return { net: book.net(), hours, reason: "position-check" };
     }
   }
-  book.close(1, bars[n - 1].close * (1 - dir * SLIP), TAKER);
+  book.close(1, bars[n - 1].close * (1 - dir * slip), taker);
   return { net: book.net(), hours: (n - from) / 4, wait: from / 4, reason: "end" };
 }
+
+/**
+ * Entry quality, with no exit rule involved: which comes first, 1 ATR our way or
+ * 1 ATR against us? A coin toss gives 50%. null = neither, or both in one bar.
+ */
+export function firstMove(c, bars) {
+  const dir = sideOf(c), e = bars[0].open, A = c.atrVal;
+  for (const b of bars.slice(0, 48 * 4)) {
+    const up = b.high >= e + A, down = b.low <= e - A;
+    if (up && down) return null;
+    if (up || down) return (up ? 1 : -1) === dir ? 1 : 0;
+  }
+  return null;
+}
+
+/** Stopped out, and then price reached the first target (2 ATR) within 48h anyway? */
+export function cameBack(c, bars, r) {
+  if (r.reason !== "stop" && r.reason !== "stop-loss") return null;
+  const dir = sideOf(c), goal = bars[0].open + dir * 2 * c.atrVal;
+  const from = Math.round((r.hours + (r.wait || 0)) * 4);
+  return bars.slice(from, from + 48 * 4).some(b => (dir === 1 ? b.high >= goal : b.low <= goal)) ? 1 : 0;
+}
+
+/** The same trade the other way round, stop and target mirrored. */
+const reverse = (c) => ({ ...c, signal: c.signal === "long" ? "short" : "long", sl: 2 * c.price - c.sl, tp: 2 * c.price - c.tp });
+
+/** "time(+0.2)" → nothing, "15m-green-cascade(3)" → "15m-green-cascade". */
+export const indicatorsOf = (reasons = []) =>
+  [...new Set(reasons.map(x => String(x).replace(/\(.*$/, "").trim()).filter(x => x && x !== "time"))];
 
 // ── Statistics ───────────────────────────────────────────────────────────────
 export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -473,7 +505,7 @@ export async function collect(packed, labels, btc15, log = () => {}) {
       // like for like; the coin is busy until today's rules would have exited.
       const push = (group, cand, results, base) => {
         busy[group] = T + (base?.hours || 1) * HOUR;
-        events.push({ group, t: T, sym, regime: label, signal: cand.signal, score: cand.score, setup: cand.setupType, ...context(T, sym), ...results });
+        events.push({ group, t: T, sym, regime: label, signal: cand.signal, score: cand.score, setup: cand.setupType, tags: indicatorsOf(cand.reasons), ...context(T, sym), ...results });
       };
 
       for (const [name, cand] of patterns(win, win4, label)) {
@@ -490,7 +522,9 @@ export async function collect(packed, labels, btc15, log = () => {}) {
         const old = simTrend(cand, future);
         const market = simMr(cand, future, { limit: false });
         const limit = simMr(cand, future, { limit: true });
+        const free = simMr(cand, future, { limit: false, free: true });
         push(group, cand, {
+          base: market?.net ?? null, gross: free?.net ?? null, right: firstMove(cand, future), back: market && cameBack(cand, future, market),
           live: limit && { net: limit.net, hours: limit.hours, wait: limit.wait }, old: old.net, market: market?.net ?? null, limit: limit?.net ?? null,
           checked: simMr(cand, future, { limit: false, check: checker(cand.signal, cand.setupType) })?.net ?? null,
           ranging: checkCoinRange(cand.mrRange).ok,
@@ -498,7 +532,10 @@ export async function collect(packed, labels, btc15, log = () => {}) {
         }, old);
       } else {
         const today = simTrend(cand, future);
+        const fixed = simTrend(cand, future, { beAt: "tp1", check: checker(cand.signal, cand.setupType) });
         push(group, cand, {
+          base: today.net, gross: simTrend(cand, future, { free: true }).net, right: firstMove(cand, future), back: cameBack(cand, future, today),
+          fixed: { net: fixed.net, hours: fixed.hours, wait: 0 }, reversed: simTrend(reverse(cand), future).net,
           live: { net: today.net, hours: today.hours, wait: 0 }, today: today.net,
           be1: simTrend(cand, future, { beAt: "1atr" }).net,
           beTp: simTrend(cand, future, { beAt: "tp1" }).net,
@@ -564,13 +601,164 @@ function versus(title, ideaName, idea, todayName, today) {
   ];
 }
 
-export function report(events, labels, btc1h, info) {
+/**
+ * A slower idea with academic support: once a week, buy the coins that rose most
+ * and short those that fell most, equal amounts, so the market's direction cancels
+ * out. One result per week, per $1,000 of total position, all costs charged as if
+ * everything were replaced every week. Funding is not included.
+ */
+export function weeklyStrength(packed, from, to, lookbackDays, share = 0.2) {
+  const DAY = 24 * HOUR, WEEK = 7 * DAY;
+  const closes = new Map();
+  for (const [sym, a] of packed) {
+    const m = new Map();
+    for (let o = 0; o < a.length; o += 6) if ((a[o] + BAR) % DAY === 0) m.set(a[o] + BAR, a[o + 4]);
+    closes.set(sym, m);
+  }
+  const out = [];
+  for (let T = Math.ceil(from / WEEK) * WEEK; T + WEEK <= to; T += WEEK) {
+    const rows = [];
+    for (const m of closes.values()) {
+      const past = m.get(T - lookbackDays * DAY), now = m.get(T), next = m.get(T + WEEK);
+      if (past && now && next) rows.push([now / past - 1, next / now - 1]);
+    }
+    if (rows.length < 15) continue;
+    rows.sort((a, b) => a[0] - b[0]);
+    const k = Math.floor(rows.length * share);
+    const gross = (mean(rows.slice(-k).map(x => x[1])) - mean(rows.slice(0, k).map(x => x[1]))) / 2;
+    out.push({ t: T, v: (gross - 2 * (TAKER + SLIP)) * 100 });
+  }
+  return out;
+}
+
+/** Does it make money at all? Same rule as above, compared with doing nothing. */
+export function versusZero(name, xs) {
+  if (!xs.length) return [line(name, xs)];
+  const r = verdict(xs, xs.map(x => ({ t: x.t, v: 0 })));
+  const word = { BETTER: "MAKES MONEY", WORSE: "LOSES MONEY" }[r.word] || r.word;
+  return [line(name, xs), `  → ${word} (likely range ${usd(r.lo)} to ${usd(r.hi)}; first half ${usd(r.first)}, second half ${usd(r.second)})`];
+}
+
+const pct = (xs) => { const v = xs.filter(x => x !== null && x !== undefined); return v.length ? `${(100 * mean(v)).toFixed(0)}%` : "-"; };
+
+/**
+ * Where the money goes, by a fixed rule and only with proof: on random prices small
+ * lucky differences otherwise look like a cause. Takes { t, base, gross, right }.
+ */
+export function cause(evs) {
+  const proven = (key, zero = 0) => {
+    const xs = evs.filter(e => Number.isFinite(e[key])).map(e => ({ t: e.t, v: e[key] - zero }));
+    return verdict(xs, xs.map(x => ({ t: x.t, v: 0 }))).word;
+  };
+  const net = proven("base"), gross = proven("gross"), right = proven("right", 0.5);
+  if (net === "BETTER") return "MAKES MONEY";
+  if (gross === "BETTER") return "FEES: a real edge, but the costs eat it";
+  if (right === "BETTER") return "EXIT: enters in the right direction, then gives it back";
+  if (right === "WORSE") return "ENTRY: enters in the wrong direction";
+  return "NO EDGE: the entry is no better than a coin toss";
+}
+
+/** Each indicator against the other trades of the same market and direction. */
+export function indicatorTable(events, minTrades = MIN_TRADES) {
+  const side = (e) => `${e.regime} ${e.signal}`;
+  const out = [];
+  for (const s of new Set(events.map(side))) {
+    const group = events.filter(e => side(e) === s && Number.isFinite(e.base));
+    for (const tag of new Set(group.flatMap(e => e.tags))) {
+      const w = pick(group.filter(e => e.tags.includes(tag)), "base");
+      const o = pick(group.filter(e => !e.tags.includes(tag)), "base");
+      if (w.length < minTrades || o.length < minTrades) continue;
+      out.push({ side: s, tag, n: w.length, avg: mean(w.map(x => x.v)), ...verdict(w, o) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Which plays and indicators fail, why, and does removing them help?
+ * Suspects are named on the RECENT year only. Every fix is then judged on the
+ * EARLIER year, which played no part in choosing it: on the same year, removing
+ * the losers would "work" even with random numbers.
+ */
+export function diagnose(events, cut) {
+  const recent = events.filter(e => e.t >= cut), early = events.filter(e => e.t < cut);
+  const L = ["\n8. WHICH PLAYS FAIL, AND WHY",
+    "  right = price moved 1 ATR our way before 1 ATR against us (a coin toss gives 50%)",
+    "  back  = of the trades stopped out, how many then reached the first target within 48h anyway"];
+  const play = (e) => `${e.setup} ${e.signal}, ${e.regime}${e.group === "momentum-off" ? " (off)" : ""}`;
+  const plays = [...new Set(events.filter(e => e.tags && Number.isFinite(e.base)).map(play))].sort();
+  for (const name of plays) {
+    L.push(`  ${name}`);
+    for (const [year, evs] of [["recent year", recent], ["year before", early]]) {
+      const x = evs.filter(e => Number.isFinite(e.base) && play(e) === name);
+      if (!x.length) { L.push(`    ${year}: no trades`); continue; }
+      const net = mean(x.map(e => e.base)), gross = mean(x.map(e => e.gross)), right = x.map(e => e.right).filter(v => v !== null);
+      L.push(`    ${year}: trades ${String(x.length).padStart(5)}  after costs ${usd(net)}  before costs ${usd(gross)}  right ${pct(right)}  back ${pct(x.map(e => e.back))}` +
+        (x.length < MIN_TRADES ? "  too few trades" : `  → ${cause(x)}`));
+    }
+  }
+
+  L.push("\n9. WHICH INDICATORS FAIL (each against the other trades of the same market and direction)");
+  const bad = new Set();
+  for (const [group, title] of [["trend", "Bull and bear trades"], ["mr", "Sideways trades"]]) {
+    const now = indicatorTable(recent.filter(e => e.group === group));
+    const then = new Map(indicatorTable(early.filter(e => e.group === group)).map(x => [`${x.side}|${x.tag}`, x]));
+    L.push(`  ${title}: ${now.length} indicators with enough trades`);
+    for (const x of now.sort((a, b) => a.diff - b.diff)) {
+      const y = then.get(`${x.side}|${x.tag}`);
+      if (group === "trend" && x.word === "WORSE") bad.add(`${x.side}|${x.tag}`);
+      const word = !y ? "no check possible" : x.word === "WORSE" && y.word === "WORSE" ? "BAD IN BOTH YEARS"
+        : x.word === "BETTER" && y.word === "BETTER" ? "GOOD IN BOTH YEARS"
+        : Math.sign(x.diff) === Math.sign(y.diff) ? "same direction, not proven" : "flipped: luck";
+      L.push(`    ${`${x.tag} (${x.side})`.padEnd(48)} ${String(x.n).padStart(5)} trades  recent ${usd(x.diff)}  before ${y ? usd(y.diff) : "-"}  → ${word}`);
+    }
+  }
+
+  L.push("\n10. DO THE FIXES WORK? (chosen on the recent year, judged only on the year before)");
+  const tr = early.filter(e => e.group === "trend");
+  const hit = (e) => e.tags.some(t => bad.has(`${e.regime} ${e.signal}|${t}`));
+  const kept = tr.filter(e => !hit(e));
+  const fixed = (xs) => xs.map(e => ({ t: e.t, v: e.fixed.net }));
+  L.push(`  Indicators that failed in the recent year: ${[...bad].map(b => b.split("|").reverse().join(" in ")).join(", ") || "none"}`);
+  if (bad.size) L.push(...versus("Fix 1: skip trades with a failed indicator", "kept", pick(kept, "base"), "skipped", pick(tr.filter(hit), "base")));
+  L.push(...versus("Fix 2: stop to entry only after the first target", "fix", pick(tr, "beTp"), "before", pick(tr, "base")));
+  L.push(...versus("Fix 3: close when the indicators turn (live now)", "fix", pick(tr, "checked"), "before", pick(tr, "base")));
+  L.push(...versus("Fix 2 and 3 together", "fix", fixed(tr), "before", pick(tr, "base")));
+  L.push(...versus("Fix 4: skip scores of 8 and more", "kept", pick(tr.filter(e => e.score < 8), "base"), "skipped", pick(tr.filter(e => e.score >= 8), "base")));
+  L.push("\nDoes any version make money after costs?");
+  L.push(...versusZero("today's rules", pick(tr, "base")));
+  L.push(...versusZero("fixes 2 and 3", fixed(tr)));
+  L.push(...versusZero("fixes 1, 2 and 3", fixed(kept)));
+  L.push(...versusZero("fixes 1, 2, 3 and 4", fixed(kept.filter(e => e.score < 8))));
+  for (const reg of ["bull", "bear"]) L.push(...versusZero(`fixes 2 and 3, ${reg} only`, fixed(tr.filter(e => e.regime === reg))));
+  L.push(...versusZero("doing the opposite of every signal", pick(tr, "reversed")));
+
+  L.push("\nBoth bots together, year before (one account, live limits, no Claude)");
+  const account = (name, evs) => {
+    const r = replayShared(evs);
+    const v = r.taken.map(e => ({ t: e.t, v: e.live.net }));
+    L.push(line(name, v), `    total ${usd(r.sum)} for the year, worst drop $${(r.drop * 10).toFixed(0)}, with $1,000 in every trade`);
+  };
+  account("today's rules, with sideways trades", early);
+  account("today's rules, sideways paused", tr);
+  account("all fixes, sideways paused", kept.filter(e => e.score < 8).map(e => ({ ...e, live: e.fixed })));
+  return L;
+}
+
+export function report(allEvents, allLabels, btc1h, all) {
+  // Sections 1-7 repeat the earlier tests on the year they have not seen.
+  const cut = Math.floor((all.from + all.to) / 2);
+  const events = allEvents.filter(e => e.t < cut);
+  const labels = new Map([...allLabels].filter(([T]) => T < cut));
+  const info = { ...all, to: cut };
   const L = [
     "=== STRATEGY RESEARCH ===",
     `${info.coins} coins, ${new Date(info.from).toISOString().slice(0, 10)} to ${new Date(info.to).toISOString().slice(0, 10)}`,
     "Averages are per $1,000 of position, after fees and slippage.",
     `BETTER/WORSE needs ${MIN_TRADES}+ trades per side, a 95% range clear of zero, and the same sign in both halves of the year.`,
-    "About 17 ideas are tested, so expect roughly one false alarm. Coins delisted during the year are missing."
+    "About 17 ideas are tested, so expect roughly one false alarm.",
+    "The coins are today's most traded ones: those that died are missing, which flatters the past, longs above all.",
+    `Sections 1-7 use only this year. Sections 8-10 also use the recent year, up to ${new Date(all.to).toISOString().slice(0, 10)}.`
   ];
 
   // 1. Regime fix
@@ -624,7 +812,7 @@ export function report(events, labels, btc1h, info) {
   L.push(...versus("Bull: buy the dip instead of the breakout", "dip", g("dip"), "breakout", g("breakout")));
 
   const mr = events.filter(e => e.group === "mr");
-  L.push("\n6. SIDEWAYS CHANGES THAT WENT LIVE ON 22 DEC");
+  L.push("\n6. SIDEWAYS CHANGES THAT WENT LIVE ON 22 DEC (sideways trades are paused now)");
   L.push("  (the live 15-minute confirmation is not simulated)");
   const both = mr.filter(e => Number.isFinite(e.market));
   L.push(...versus("New exits and single entry (market orders)", "new", pick(both, "market"), "old", pick(both, "old")));
@@ -643,6 +831,9 @@ export function report(events, labels, btc1h, info) {
   for (const reg of ["bull", "bear", "sideways"]) L.push(line(`  while the label was ${reg}`, live(e => e.regime === reg)));
   L.push(`  ${(both2.taken.length / months).toFixed(0)} trades a month, ${usd(both2.sum / months)} a month and a worst drop of $${(both2.drop * 10).toFixed(0)}, with $1,000 in every trade`);
   L.push(`  Not taken: ${Object.entries(both2.refused).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`);
+  L.push(...diagnose(allEvents, cut));
+  L.push("\n11. A SLOWER IDEA: each week buy the strongest 20% of coins, short the weakest 20% (both years, one line = one week)");
+  for (const days of [7, 28]) if (all.weekly?.[days]) L.push(...versusZero(`strength over the last ${days} days`, all.weekly[days]));
   L.push("\n=== END OF RESEARCH ===");
   return L.join("\n");
 }
@@ -688,7 +879,10 @@ async function main() {
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
   const events = await collect(coins, labels, btc15, say);
-  const text = report(events, labels, btc1h, { coins: coins.size, from, to: now });
+  const text = report(events, labels, btc1h, {
+    coins: coins.size, from, to: now,
+    weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)]))
+  });
   status = text;
   for (const l of text.split("\n")) console.log(l);
   server.close();
