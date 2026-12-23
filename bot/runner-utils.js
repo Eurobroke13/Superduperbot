@@ -59,6 +59,8 @@ export function applySyncFilters(candidate, { regimeLabel, regimeStats } = {}) {
   return { score, blockReason: null };
 }
 
+const BEAR_MAX_UP_PROB = 0.45; // i.e. at least a 55% chance of a down day
+
 /**
  * Multi-timeframe regime consensus.
  *
@@ -68,13 +70,16 @@ export function applySyncFilters(candidate, { regimeLabel, regimeStats } = {}) {
  * disagree is "sideways", which keeps entry thresholds elevated but doesn't
  * block all trades.
  *
- * Extra guard: bear label is only confirmed when markovProb ≥ 0.55 — a low
- * probability suggests the Markov chain is uncertain and we should not act on it.
+ * Extra guard: a 2-of-3 bear vote also needs a >=55% chance of a DOWN day.
+ * Until Dec 2026 this read `markovProb >= 0.55`, but markovProb is the chance of
+ * an UP day, so the guard was backwards: it confirmed bear only when BTC was
+ * likely to rise, and called falling markets "sideways".
  *
  * @param {string} dailyLabel   "bull"|"bear"|"sideways" from HMM+daily
  * @param {string} h4Bias       "bull"|"bear"|"sideways" from compute4hBias
  * @param {string} h1Bias       "bull"|"bear"|"sideways" from compute4hBias on 1H
- * @param {number} markovProb   Markov transition probability [0,1]
+ * @param {number} markovProb   probability that BTC's NEXT DAY IS UP [0,1]
+ *                              (bot/regime.js: transitions[state][0], 0 = up day)
  * @returns {{ label:string, consensus:string, votes:object }}
  */
 export function buildRegimeConsensus(dailyLabel, h4Bias, h1Bias, markovProb = 0.5) {
@@ -87,8 +92,8 @@ export function buildRegimeConsensus(dailyLabel, h4Bias, h1Bias, markovProb = 0.
     // All three TFs agree bear — trust the vote unconditionally.
     // markovProb gate is skipped because unanimous agreement outweighs HMM uncertainty.
     label = "bear";
-  } else if (bearVotes === 2 && markovProb >= 0.55) {
-    // Split but Markov confirms the bear transition
+  } else if (bearVotes === 2 && markovProb <= BEAR_MAX_UP_PROB) {
+    // Split, but BTC is more likely to fall than rise tomorrow
     label = "bear";
   } else if (bullVotes >= 2) {
     label = "bull";
