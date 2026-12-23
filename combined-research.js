@@ -75,7 +75,7 @@ export async function addNewData(events, { get = getFile, store, say = () => {} 
 }
 
 /** Which proposals does the model take? Learns only from trades closed before the month. */
-export function choose(events, names, judgeFrom = JUDGE_FROM, prune = null) {
+export function choose(events, names, judgeFrom = JUDGE_FROM, prune = null, atLeast = MIN_LEARN) {
   const all = [...events].sort((a, b) => a.t - b.t).map(e => ({ e, end: e.t + e.held * HOUR, x: inputsOf(e, e.known) }));
   const taken = [], offered = [], fits = [], refused = new Set();
   let month = null, model = null;
@@ -86,7 +86,7 @@ export function choose(events, names, judgeFrom = JUDGE_FROM, prune = null) {
       const start = Date.parse(`${month}-01T00:00:00Z`);
       const past = all.filter(q => q.end + HOUR <= start);
       const rule = prune ? prune(past.map(q => q.e)) : { keep: () => true, dropped: [] };
-      model = fit(past.filter(q => rule.keep(q.e)), names);
+      model = fit(past.filter(q => rule.keep(q.e)), names, atLeast);
       if (model) { model.keep = rule.keep; fits.push({ month, w: model.w, dropped: rule.dropped }); }
     }
     if (!model) continue;
@@ -96,8 +96,8 @@ export function choose(events, names, judgeFrom = JUDGE_FROM, prune = null) {
   }
   return { taken: withLimits(taken), offered, fits, names, keptAt: (e) => !refused.has(e) };
 }
-function fit(past, names) {
-  if (past.length < MIN_LEARN) return null;
+function fit(past, names, atLeast = MIN_LEARN) {
+  if (past.length < atLeast) return null;
   const stat = names.map(k => {
     const v = past.map(p => p.x[k]).filter(Number.isFinite), m = mean(v);
     return [m, Math.sqrt(mean(v.map(x => (x - m) ** 2))) || 1];

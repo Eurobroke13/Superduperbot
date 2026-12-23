@@ -68,7 +68,7 @@ export async function lastReport(events, coverage, judgeFrom = JUDGE_FROM) {
   const inBot = events.filter(e => e.known && !["div-1h", "div-15m"].includes(e.group)); // those two only explain
   const limit = asLimit(inBot), main = choose(limit, names, judgeFrom, findDamage);
   await breathe();
-  const bull = events.filter(e => e.known && leastBad(e)), bullLimit = asLimit(bull), bull15 = on15m(bull), focus = choose(bull15, names, judgeFrom);
+  const bull = events.filter(e => e.known && leastBad(e)), bullLimit = asLimit(bull), bull15 = on15m(bull), focus = choose(bull15, names, judgeFrom, null, 100); // a small strategy: start learning at 100 trades
   await breathe();
   const later = (evs) => evs.filter(e => e.t >= judgeFrom);
   const L = ["=== THE LAST TEST ===",
