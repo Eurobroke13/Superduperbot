@@ -475,6 +475,9 @@ blocked) leaned the WRONG way. Score 8+ was the worst band (-$2.05) and gets the
   history, and Claude's framework says DEFAULT = REJECT without one, so he refused all 6 candidates in 90 minutes and
   always would have. Until 50 positions have closed, a fixed rule decides (every gate passed + 3 real indicators), half
   size, max 2 per run, `approvalType: "learning"`, no Claude call. Never when `LIVE_MODE=true`.
+- **Sideways must be traded (the user's decision), with its OWN strategy, not the paused one.** Candidates are in research
+  section 12: coins trending by themselves while BTC is flat; daily strong-vs-weak baskets (follow 7d, follow 28d, fade
+  1d). Fixed beforehand: only one that says MAKES MONEY goes live, on both services.
 - **Research now covers 2 years.** Sections 1-7 run on the EARLIER year. 8: each play, with the cause (ENTRY / EXIT /
   FEES / NO EDGE, only when proven). 9: each indicator against other trades of the same market and direction, both years. 10: fixes chosen on the
   recent year, judged only on the earlier one. 11: weekly long-strongest / short-weakest portfolio.
