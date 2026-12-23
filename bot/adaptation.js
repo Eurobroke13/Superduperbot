@@ -123,7 +123,9 @@ function updateDynamicWeights(state) {
       const divergence = fastWr - slowWr;
       if (Math.abs(divergence) > 0.15) {
         const fastMult = divergence > 0 ? 1.15 : 0.85;
-        const base = newWeights[signal] ?? 1.0;
+        // Under 20 trades nothing above recomputed the weight, so start from 1.0:
+        // reusing the stored value would multiply it again on every single run.
+        const base = slowRaw >= 20 ? (newWeights[signal] ?? 1.0) : 1.0;
         newWeights[signal] = parseFloat(Math.max(0.2, Math.min(1.6, base * fastMult)).toFixed(3));
         fastDivergences++;
       }

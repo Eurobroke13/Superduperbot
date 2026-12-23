@@ -27,11 +27,11 @@ setTimeout(() => {
 async function main() {
   switch (task) {
     case "fast-scan":
-      process.env.FAST_SCAN_MODE = "true";
-      await runBot(env);
+      // The name is historical: this is a FULL bot run, the same as the main
+      // server's. Both share one account, one lock and one scan rotation.
+      await runBot({ ...env, BOT_SERVICE: "runner" });
       break;
     case "run-bot":
-      delete process.env.FAST_SCAN_MODE;
       await runBot(env);
       break;
     case "daily-report":

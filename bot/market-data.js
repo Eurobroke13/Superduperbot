@@ -83,7 +83,12 @@ export async function fetchAllContracts() {
   try {
     const data = await fetchWithRetry(`${API_BASE}/api/v5/public/instruments?instType=SWAP`);
     if (!data?.data) return null;
+    // A perpetual has no expiry: OKX fills expTime in only once it has announced
+    // that the contract will be taken offline. Never open a new trade in those.
+    const leaving = data.data.filter((c) => Number(c.expTime) > 0 && c.state === "live").map((c) => c.instId);
+    if (leaving.length) console.log(`[API] Skipping contracts being delisted: ${leaving.join(", ")}`);
     return data.data
+      .filter((contract) => !(Number(contract.expTime) > 0))
       .filter((contract) => contract.state === "live" && contract.settleCcy === "USDT" && contract.ctType === "linear")
       .map((contract) => contract.instId);
   } catch (err) {
@@ -174,68 +179,6 @@ export async function fetchFundingRate(symbol) {
   } catch (_) {
     return null;
   }
-}
-
-export async function fetchCryptoPanicNews(state) {
-  const result = { blockedCoins: [], boostedCoins: [], headlines: [], needsClaude: false };
-
-  try {
-    const url = "https://cryptopanic.com/api/v1/posts/?auth_token=anonymous&public=true&kind=news&filter=hot";
-    const res = await fetch(url, {
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
-    });
-    if (!res.ok) {
-      result.blockedCoins = state.newsBlocked || [];
-      result.boostedCoins = state.newsBoosted || [];
-      return result;
-    }
-    const data = await res.json();
-    if (!data.results) return result;
-
-    const headlines = data.results.slice(0, 15).map((post) => ({
-      title: post.title || "",
-      coins: (post.currencies || []).map((currency) => currency.code?.toUpperCase()).filter(Boolean),
-      sentiment: post.votes?.negative > post.votes?.positive
-        ? "negative"
-        : post.votes?.positive > post.votes?.negative
-          ? "positive"
-          : "neutral",
-      id: post.id
-    }));
-    result.headlines = headlines;
-
-    const ids = headlines.map((headline) => headline.id).sort().join(",");
-    if (ids === state.lastHeadlineIds) {
-      result.blockedCoins = state.newsBlocked || [];
-      result.boostedCoins = state.newsBoosted || [];
-      result.needsClaude = false;
-      return result;
-    }
-    state.lastHeadlineIds = ids;
-
-    const neg = ["hack", "exploit", "breach", "lawsuit", "ban", "delist", "bankrupt", "freeze", "suspend", "scam", "rug", "sec", "charged", "fraud", "investigation", "stolen"];
-    const pos = ["etf", "approval", "partnership", "listing", "upgrade", "launch", "integration", "institutional", "adoption", "bullish", "milestone", "record", "rally"];
-
-    for (const headline of headlines) {
-      const lower = headline.title.toLowerCase();
-      for (const coin of headline.coins) {
-        if (neg.some((keyword) => lower.includes(keyword))) result.blockedCoins.push(coin);
-        if (pos.some((keyword) => lower.includes(keyword))) result.boostedCoins.push(coin);
-      }
-    }
-    result.blockedCoins = [...new Set(result.blockedCoins)];
-    result.boostedCoins = [...new Set(result.boostedCoins)];
-
-    const notable = headlines.filter((headline) => headline.sentiment !== "neutral" || headline.coins.length > 0).length;
-    result.needsClaude = notable >= 3;
-  } catch (err) {
-    console.error("[NEWS]", err.message);
-    result.blockedCoins = state.newsBlocked || [];
-    result.boostedCoins = state.newsBoosted || [];
-  }
-
-  return result;
 }
 
 export async function fetchLunarCrush(symbols, env, state) {

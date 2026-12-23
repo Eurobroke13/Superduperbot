@@ -1,3 +1,4 @@
+import { positionCheckSummary } from "./bot/position-check.js";
 import express from "express";
 import { initDb, pingDb } from "./db.js";
 import { MONTHLY_BUDGET_USD, PAPER_CASH } from "./bot/config.js";
@@ -160,6 +161,7 @@ app.get("/pnl", async (_, res) => {
         text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
         if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
+        if (pos.watch) text += `   Indicators: ${pos.watch.flaggedAt ? `AGAINST since ${pos.watch.flaggedAt.slice(0, 16)} (${pos.watch.reason})` : pos.watch.reason}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
       }
     }
@@ -178,6 +180,8 @@ app.get("/pnl", async (_, res) => {
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
+    text += `${positionCheckSummary(state)}\n`;
+    text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue + totalRealized - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;
@@ -244,6 +248,7 @@ app.get("/PNL", async (_, res) => {
         text += `   Margin: $${(pos.notional || 0).toFixed(2)} | ${pos.singleEntry ? "Single entry" : `Tranches: ${tranchesFilled}/3`}\n`;
         if (pos.mrPlan) text += `   Mean target: $${pos.mrPlan.meanTarget.toFixed(6)}${pos.mrPlan.meanHit ? " (hit)" : ""}\n`;
         text += `   DCA: ${pos.dcaApplied ? `yes @ $${(pos.dcaPrice || 0).toFixed(6)}` : "no"}\n`;
+        if (pos.watch) text += `   Indicators: ${pos.watch.flaggedAt ? `AGAINST since ${pos.watch.flaggedAt.slice(0, 16)} (${pos.watch.reason})` : pos.watch.reason}\n`;
         text += `   Open: ${hoursOpen}h\n\n`;
       }
     }
@@ -262,6 +267,8 @@ app.get("/PNL", async (_, res) => {
     text += `Total PnL:      $${(totalUnrealized + totalRealized).toFixed(2)}\n`;
     text += `Portfolio Value: $${portfolioValue.toFixed(2)}\n`;
     text += `Started:         $${PAPER_CASH.toFixed(2)}\n`;
+    text += `${positionCheckSummary(state)}\n`;
+    text += `News blocks:     ${(state.newsBlocked || []).join(", ") || "none"}\n`;
     text += `Return:          ${(((portfolioValue + totalRealized - PAPER_CASH) / PAPER_CASH) * 100).toFixed(2)}%\n`;
     text += "\n=== STATS ===\n";
     text += `Trades: ${totalTrades} | Wins: ${wins} | WR: ${totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : "N/A"}%\n`;
