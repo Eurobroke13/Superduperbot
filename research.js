@@ -1,0 +1,601 @@
+// =============================================================================
+// STRATEGY RESEARCH — tests ideas on ~1 year of OKX prices. Places no trades,
+// touches no database, changes nothing in the live bot.
+//
+//   npm run research        (Railway one-off service, see CLAUDE.md)
+//
+// Why not backtest.js: it reads 4H/daily candles that had not closed yet (it can
+// see up to 3 hours ahead), fills scale-ins at the original entry price, and has
+// its own copy of the exits. This file only uses closed candles, enters at the
+// NEXT hour's open, charges fees + slippage, and calls the live exit functions.
+//
+// It answers "does idea X beat what the bot does today?", never "how much would
+// the bot earn": Claude's approval, the 15m checks, position limits, funding and
+// DCA are not simulated, and coins delisted during the year are missing.
+// =============================================================================
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { API_BASE, ATR_SL_MULT, MR_PRIMARY_THRESHOLD } from "./bot/config.js";
+import { atr, ema, sma } from "./bot/indicators.js";
+import { detectRegime } from "./bot/regime.js";
+import { applyRegimeHysteresis, applySyncFilters, buildRegimeConsensus, compute4hBias } from "./bot/runner-utils.js";
+import { scoreFromData } from "./bot/scoring.js";
+import { isConfirmedSweep } from "./bot/sweep-confirmation.js";
+import { checkMinRR } from "./bot/risk-gates.js";
+import { checkGraduatedExit } from "./bot/exits.js";
+import { checkEarlyReversalTighten, checkMeanReversionExit } from "./bot/entry-improvements.js";
+import { FRICTION_CONFIG } from "./bot/friction.js";
+import {
+  analyzeRange, buildMrPlan, checkCoinRange, checkMrPlanExit, detectBtcShock, mrLimitPrice
+} from "./bot/mean-reversion.js";
+
+export const HOUR = 3600000;
+const COINS = Number(process.env.RESEARCH_COINS || 60);
+const MONTHS = Number(process.env.RESEARCH_MONTHS || 12);
+const WARMUP = 500;                 // CANDLE_LIMIT: what the live scorer sees
+const MAX_HOLD = 168;               // live max age, hours
+const SLIP = 0.0003;
+const TAKER = FRICTION_CONFIG.takerFeePct;
+const MAKER = FRICTION_CONFIG.makerFeePct;
+const BAR = HOUR / 4;                // exits run on 15m bars, like the live bot
+const BREAKDOWN_LOOKBACK = 48;
+
+// ── Exit simulation ──────────────────────────────────────────────────────────
+const sideOf = (c) => (c.signal === "long" ? 1 : -1);
+
+/** Net % of the full planned position, tracking partial fills and partial closes. */
+function ledger(dir) {
+  let net = 0;
+  return {
+    open(weight, price, fee) { this.lots.push([weight, price]); net -= weight * fee; },
+    lots: [],
+    size() { return this.lots.reduce((s, [w]) => s + w, 0); },
+    avg() { return this.lots.reduce((s, [w, p]) => s + w * p, 0) / this.size(); },
+    close(pct, price, fee) {
+      for (const lot of this.lots) {
+        const w = lot[0] * pct;
+        net += w * ((price / lot[1] - 1) * dir) - w * fee;
+        lot[0] -= w;
+      }
+    },
+    net: () => net * 100
+  };
+}
+
+/**
+ * Non-MR exits, using the live functions.
+ *   beAt        "t2"  = today: stop jumps to entry when the +0.5 ATR add fills
+ *               "1atr" = only once the trade is 1 ATR in profit
+ *               "tp1" = not before the first take-profit
+ *   earlyTighten  today's rule that shrinks the stop after 3h / 6h of no progress
+ */
+export function simTrend(c, bars, { beAt = "t2", earlyTighten = true } = {}) {
+  const dir = sideOf(c);
+  const long = dir === 1;
+  const entry = bars[0].open * (1 + dir * SLIP);
+  const slDist = Math.abs(c.price - c.sl);
+  const A = c.atrVal;
+  const book = ledger(dir);
+  const plan = { tranche2: { filled: false } };
+  const pos = {
+    direction: c.signal, setupType: c.setupType, entryPrice: entry, atrVal: A,
+    sl: entry - dir * slDist, tp: c.tp, maxFavorable: entry, tranches: { plan }
+  };
+  const tighten = (level) => { pos.sl = long ? Math.max(pos.sl, level) : Math.min(pos.sl, level); };
+  const reached = (bar, level) => (long ? bar.high >= level : bar.low <= level);
+  const isMR = c.setupType === "mean-reversion";
+  book.open(0.40, entry, TAKER);
+  let t3 = false;
+
+  const n = Math.min(MAX_HOLD * 4, bars.length);
+  for (let i = 0; i < n; i++) {
+    const bar = bars[i];
+    const hours = (i + 1) / 4;
+    pos.openedAt = Date.now() - hours * HOUR;
+    // 1. The stop that was already in place, assumed to come first. A gap through
+    //    it fills at the open, not at the stop.
+    if (long ? bar.low <= pos.sl : bar.high >= pos.sl) {
+      const fill = i > 0 && (long ? bar.open < pos.sl : bar.open > pos.sl) ? bar.open : pos.sl;
+      book.close(1, fill * (1 - dir * SLIP), TAKER);
+      return { net: book.net(), hours, reason: "stop" };
+    }
+    // 2. Scale-ins.
+    const add = (weight, trigger) => {
+      book.open(weight, (long ? Math.max(trigger, bar.open) : Math.min(trigger, bar.open)) * (1 + dir * SLIP), TAKER);
+      pos.entryPrice = book.avg();
+    };
+    if (!plan.tranche2.filled && reached(bar, entry + dir * A * 0.5)) {
+      add(0.35, entry + dir * A * 0.5);
+      plan.tranche2.filled = true;
+      if (beAt === "t2") tighten(entry);
+    }
+    if (plan.tranche2.filled && !t3 && reached(bar, entry + dir * A * 1.5)) {
+      add(0.25, entry + dir * A * 1.5);
+      t3 = true;
+      if (beAt !== "tp1") tighten(entry + dir * A * 0.3);
+    }
+    if (beAt === "1atr" && reached(bar, entry + dir * A)) tighten(entry);
+    // 3. Live take-profit logic. The stop was handled above, so hide this bar's
+    //    adverse extreme from it.
+    const r = checkGraduatedExit(pos, bar.close, long ? bar.high : bar.close, long ? bar.close : bar.low, bar.atr || A / 2);
+    for (const pc of r.partialCloses || []) {
+      const level = pos.tpLevels[pc.reason.startsWith("tp1") ? "tp1" : "tp2"].price;
+      book.close(pc.pct, level, TAKER);
+    }
+    if (r.exit) {
+      const fill = r.reason === "take-profit-full" ? pos.tp : r.reason === "tp3-target" ? pos.tpLevels.tp3.price
+        : r.reason === "stop-loss" ? pos.sl : bar.close;
+      // partials booked in the same bar are reported only on non-exit results
+      book.close(1, fill, TAKER);
+      return { net: book.net(), hours, reason: r.reason };
+    }
+    // 4. End-of-bar rules.
+    if (isMR) {
+      const m = checkMeanReversionExit(pos, bar.close, A, hours);
+      if (m.exit) { book.close(1, bar.close * (1 - dir * SLIP), TAKER); return { net: book.net(), hours, reason: m.reason }; }
+    }
+    if (earlyTighten) {
+      const e = checkEarlyReversalTighten(pos, bar.close, A, hours);
+      if (e.tighten) tighten(e.newSl);
+    }
+  }
+  book.close(1, bars[n - 1].close * (1 - dir * SLIP), TAKER);
+  return { net: book.net(), hours: n / 4, reason: "max-age" };
+}
+
+/** Yesterday's MR plan: one entry, most off at the mean, rest at the far side. */
+export function simMr(c, bars, { limit = true } = {}) {
+  const dir = sideOf(c);
+  const long = dir === 1;
+  const slDist = Math.abs(c.price - c.sl);
+  let entry = bars[0].open * (1 + dir * SLIP);
+  let fee = TAKER;
+  let from = 0;
+  if (limit) {
+    // Live orders wait one hour and need price to trade THROUGH them.
+    const want = mrLimitPrice(c.signal, bars[0].open, c.atrVal, c.mrRange);
+    from = bars.slice(0, 4).findIndex(b => (long ? b.low < want : b.high > want));
+    if (from < 0) return null;
+    entry = want; fee = MAKER;
+  }
+  const plan = buildMrPlan({ ...c, price: entry }, c.mrRange);
+  if (!plan || Math.abs(c.tp - entry) / slDist < 0.8) return null;
+  const pos = {
+    direction: c.signal, entryPrice: entry, atrVal: c.atrVal, sl: entry - dir * slDist, mrPlan: plan
+  };
+  const book = ledger(dir);
+  book.open(1, entry, fee);
+  const n = Math.min(from + 48 * 4, bars.length);
+  for (let i = from; i < n; i++) {
+    const bar = bars[i];
+    const stop = pos.sl;
+    // On the fill bar we cannot know whether the good extreme came before the
+    // fill, so only the bad one is allowed to count.
+    const fillBar = limit && i === from;
+    const hours = (i - from + 1) / 4;
+    const high = fillBar && long ? bar.close : bar.high;
+    const low = fillBar && !long ? bar.close : bar.low;
+    const r = checkMrPlanExit(pos, bar.close, high, low, hours, TAKER * 2);
+    for (const pc of r.partialCloses || []) book.close(pc.pct, pc.fillPrice, MAKER);
+    if (r.exit) {
+      const fill = r.reason === "stop-loss" ? (long ? Math.min(stop, i > from ? bar.open : stop) : Math.max(stop, i > from ? bar.open : stop)) : r.fillPrice;
+      const maker = r.liquidity === "maker";
+      book.close(1, maker ? fill : fill * (1 - dir * SLIP), maker ? MAKER : TAKER);
+      return { net: book.net(), hours, reason: r.reason };
+    }
+  }
+  book.close(1, bars[n - 1].close * (1 - dir * SLIP), TAKER);
+  return { net: book.net(), hours: (n - from) / 4, reason: "end" };
+}
+
+// ── Statistics ───────────────────────────────────────────────────────────────
+export const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+
+function rng(seed) { return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32); }
+
+/**
+ * 95% range for mean(a) − mean(b), resampling whole WEEKS. Coins move together,
+ * so treating trades as independent would make luck look like proof.
+ * a and b are arrays of { t, v }.
+ */
+export function weekBootstrap(a, b, rounds = 2000) {
+  const week = (x) => Math.floor(x.t / (7 * 24 * HOUR));
+  const cells = new Map();
+  const add = (list, k) => { for (const x of list) { const w = week(x); if (!cells.has(w)) cells.set(w, [0, 0, 0, 0]); const c = cells.get(w); c[k] += x.v; c[k + 1]++; } };
+  add(a, 0); add(b, 2);
+  const weeks = [...cells.values()];
+  const rand = rng(42);
+  const out = [];
+  for (let r = 0; r < rounds; r++) {
+    let s = [0, 0, 0, 0];
+    for (let i = 0; i < weeks.length; i++) { const c = weeks[Math.floor(rand() * weeks.length)]; for (let k = 0; k < 4; k++) s[k] += c[k]; }
+    if (s[1] && s[3]) out.push(s[0] / s[1] - s[2] / s[3]);
+  }
+  out.sort((x, y) => x - y);
+  return out.length ? [out[Math.floor(out.length * 0.025)], out[Math.floor(out.length * 0.975)]] : [NaN, NaN];
+}
+
+/** The rule was fixed before any result was seen. Do not loosen it afterwards. */
+export const MIN_TRADES = 60;
+export function verdict(idea, today) {
+  const diff = mean(idea.map(x => x.v)) - mean(today.map(x => x.v));
+  const [lo, hi] = weekBootstrap(idea, today);
+  const all = [...idea, ...today].map(x => x.t).sort((x, y) => x - y);
+  const cut = all[Math.floor(all.length / 2)];
+  const half = (f) => mean(idea.filter(f).map(x => x.v)) - mean(today.filter(f).map(x => x.v));
+  const first = half(x => x.t < cut);
+  const second = half(x => x.t >= cut);
+  let word = "NO PROOF";
+  if (idea.length < MIN_TRADES || today.length < MIN_TRADES) word = "TOO FEW TRADES";
+  else if (lo > 0 && first > 0 && second > 0) word = "BETTER";
+  else if (hi < 0 && first < 0 && second < 0) word = "WORSE";
+  return { word, diff, lo, hi, first, second };
+}
+
+// ── Data ─────────────────────────────────────────────────────────────────────
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+let nextSlot = 0;
+async function getJson(url) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const wait = Math.max(0, nextSlot - Date.now());
+    nextSlot = Math.max(Date.now(), nextSlot) + 125; // OKX allows 20 per 2s
+    if (wait) await sleep(wait);
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000) });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.code === undefined || json.code === "0") return json.data || [];
+      }
+    } catch { /* retry */ }
+    await sleep(1000 * (attempt + 1));
+  }
+  throw new Error(`gave up on ${url}`);
+}
+
+/** Closed candles, oldest first, back to `since`. */
+export async function fetchHistory(instId, barName, barMs, since) {
+  const rows = new Map();
+  let after = "";
+  for (;;) {
+    const data = await getJson(`${API_BASE}/api/v5/market/history-candles?instId=${instId}&bar=${barName}&limit=300${after && `&after=${after}`}`);
+    if (!data.length) break;
+    for (const r of data) if (Number(r[0]) + barMs <= Date.now()) rows.set(Number(r[0]), r);
+    const oldest = Math.min(...data.map(r => Number(r[0])));
+    if (oldest <= since || String(oldest) === after) break;
+    after = String(oldest);
+  }
+  return [...rows.values()]
+    .map(r => ({ time: +r[0], open: +r[1], high: +r[2], low: +r[3], close: +r[4], volume: +r[5] }))
+    .filter(c => c.time >= since && c.close > 0)
+    .sort((x, y) => x.time - y.time);
+}
+
+/** Bigger candles from smaller ones; only complete, clock-aligned groups. */
+export function aggregate(candles, size, ms) {
+  const span = size * ms;
+  const out = [];
+  let g = [];
+  for (const c of candles) {
+    if (g.length && Math.floor(c.time / span) !== Math.floor(g[0].time / span)) g = [];
+    g.push(c);
+    if (g.length === size) {
+      out.push({
+        time: Math.floor(g[0].time / span) * span, open: g[0].open, close: c.close,
+        high: Math.max(...g.map(x => x.high)), low: Math.min(...g.map(x => x.low)),
+        volume: g.reduce((s, x) => s + x.volume, 0)
+      });
+      g = [];
+    }
+  }
+  return out;
+}
+export const to4h = (c1h) => aggregate(c1h, 4, HOUR);
+
+/** 15m ATR per bar, as the live exit check sees it at that bar's close. */
+function addAtr(c15) {
+  for (let i = 0; i < c15.length; i++) {
+    const w = i < 14 ? null : c15.slice(Math.max(0, i - 99), i + 1);
+    c15[i].atr = w ? atr(w.map(c => c.high), w.map(c => c.low), w.map(c => c.close), 14) : 0;
+  }
+  return c15;
+}
+
+/** Candles fully closed at time T. `ptr` moves forward only. */
+function cursor(candles, barMs) {
+  let i = 0;
+  return (T) => { while (i < candles.length && candles[i].time + barMs <= T) i++; return i; };
+}
+
+// ── Market label, hour by hour, as the live bot would have set it ────────────
+const oldConsensus = (d, h4, h1, up) => {
+  const bear = [d, h4, h1].filter(x => x === "bear").length;
+  const bull = [d, h4, h1].filter(x => x === "bull").length;
+  return bear === 3 || (bear === 2 && up >= 0.55) ? "bear" : bull >= 2 ? "bull" : "sideways";
+};
+
+export function labelHours(btc1h, btc1d, hours) {
+  const btc4h = to4h(btc1h);
+  const d = cursor(btc1d, 24 * HOUR), h4 = cursor(btc4h, 4 * HOUR), h1 = cursor(btc1h, HOUR);
+  const state = { logRegimeDetails: false };
+  let fixed = null, old = null, daily = null, dailyEnd = -1;
+  const out = new Map();
+  for (const T of hours) {
+    const de = d(T), e4 = h4(T), e1 = h1(T);
+    if (de < 200) continue;
+    if (de !== dailyEnd) { daily = detectRegime(btc1d.slice(Math.max(0, de - 500), de), state); dailyEnd = de; }
+    const b4 = compute4hBias(btc4h.slice(Math.max(0, e4 - 60), e4), { ema });
+    const b1 = compute4hBias(btc1h.slice(Math.max(0, e1 - 60), e1), { ema, separationPct: 0.0015 });
+    const step = (label, prev) => {
+      const h = applyRegimeHysteresis(label, prev, { confirmations: 1, now: T });
+      return { label: h.label, pendingLabel: h.pendingLabel, pendingCount: h.pendingCount, labelCommittedAt: h.committedAt };
+    };
+    fixed = step(buildRegimeConsensus(daily.label, b4, b1, daily.markovProb).label, fixed);
+    old = step(oldConsensus(daily.label, b4, b1, daily.markovProb), old);
+    out.set(T, { fixed: fixed.label, old: old.label });
+  }
+  return out;
+}
+
+// ── Entries ──────────────────────────────────────────────────────────────────
+/** The live gates that need only 1h/4h candles. Returns a group name or null. */
+export function gate(c, regime) {
+  if (c.setupType === "liquidity-trap" &&
+      !isConfirmedSweep({ candles: c._candles1h, srLevels: c._srLevels, direction: c.signal, atrVal: c.atrVal }).confirmed) return null;
+  if (applySyncFilters(c, { regimeLabel: regime }).blockReason) return null;
+  if (!checkMinRR(c).allowed) return null;
+  if (c.setupType === "mean-reversion") return regime === "sideways" && c.score >= 4.5 ? "mr" : null;
+  if (regime === "sideways" || c.score < MR_PRIMARY_THRESHOLD) return null;
+  if (c.signal === "short" && regime !== "bear") return null;
+  return c.setupType === "momentum" ? "momentum-off" : "trend";
+}
+
+/** Plain bear/bull price patterns, independent of the bot's scoring. */
+export function patterns(win, win4, regime) {
+  if (regime === "sideways" || win4.length < 60 || win.length < 120) return [];
+  const closes = win.map(c => c.close);
+  const c4 = win4.map(c => c.close);
+  const n = closes.length - 1;
+  const e20 = ema(closes, 20)[n], e50 = ema(closes, 50);
+  const f = ema(c4, 20).at(-1), s = ema(c4, 50).at(-1);
+  const short = regime === "bear";
+  if (short ? f >= s : f <= s) return [];
+  const last = win[n], prev = win[n - 1];
+  const A = atr(win.map(c => c.high), win.map(c => c.low), closes, 14);
+  if (!(A > 0)) return [];
+  const dir = short ? -1 : 1;
+  const base = {
+    signal: short ? "short" : "long", setupType: "trend", price: last.close, atrVal: A,
+    sl: last.close - dir * A * ATR_SL_MULT, tp: last.close + dir * A * 5.5, score: 5
+  };
+  const out = [];
+  const past = win.slice(n - BREAKDOWN_LOOKBACK, n);
+  const broke = short ? last.close < Math.min(...past.map(c => c.low)) : last.close > Math.max(...past.map(c => c.high));
+  if (broke) out.push([short ? "breakdown" : "breakout", base]);
+  const touched = [n - 1, n - 2, n - 3].some(i => (short ? win[i].high >= e50[i] : win[i].low <= e50[i]));
+  const turned = short
+    ? last.close < e20 && last.close < last.open && last.close < prev.low
+    : last.close > e20 && last.close > last.open && last.close > prev.high;
+  if (touched && turned) out.push([short ? "bounce" : "dip", base]);
+  return out;
+}
+
+export function collect(coins15, labels, btc15, log = () => {}) {
+  const coins = new Map([...coins15].map(([k, v]) => [k, aggregate(v, 4, BAR)]));
+  // Cross-coin context first: each coin's 7-day return rank, and breadth.
+  const ret = new Map();  // T → [[symbol, ret, aboveMA200]]
+  for (const [sym, c] of coins) {
+    const ma = sma(c.map(x => x.close), 200);
+    for (let i = 200; i < c.length; i++) {
+      const T = c[i].time + HOUR;
+      if (!labels.has(T)) continue;
+      if (!ret.has(T)) ret.set(T, []);
+      ret.get(T).push([sym, c[i].close / c[i - 168].close - 1, c[i].close > ma[i]]);
+    }
+  }
+  const context = (T, sym) => {
+    const rows = ret.get(T) || [];
+    const me = rows.find(r => r[0] === sym);
+    if (!me || rows.length < 15) return { rank: null, breadth: null };
+    return {
+      rank: rows.filter(r => r[1] < me[1]).length / (rows.length - 1),
+      breadth: rows.filter(r => r[2]).length / rows.length
+    };
+  };
+
+  const events = [];
+  let done = 0;
+  for (const [sym, c] of coins) {
+    const c4 = to4h(c);
+    const fine = addAtr(coins15.get(sym));
+    const end4 = cursor(c4, 4 * HOUR);
+    const endFine = cursor(fine, BAR);
+    const end15 = cursor(btc15, BAR);
+    const busy = {};
+    for (let i = WARMUP; i < c.length - 2; i++) {
+      const T = c[i].time + HOUR;
+      const e4 = end4(T), e15 = end15(T);
+      const label = labels.get(T)?.fixed;
+      if (!label || c[i + 1].time !== T) continue; // skip gaps in the data
+      const win = c.slice(i - WARMUP + 1, i + 1);
+      const win4 = c4.slice(Math.max(0, e4 - 200), e4);
+      const start = endFine(T); // first 15m bar that opens after the signal
+      if (fine[start]?.time !== T) continue;
+      const future = fine.slice(start, start + MAX_HOLD * 4);
+      const free = (g) => !(busy[g] > T);
+      // Every variant of a group shares the same entries, so they are compared
+      // like for like; the coin is busy until today's rules would have exited.
+      const push = (group, cand, results, base) => {
+        busy[group] = T + (base?.hours || 1) * HOUR;
+        events.push({ group, t: T, sym, regime: label, signal: cand.signal, score: cand.score, setup: cand.setupType, ...context(T, sym), ...results });
+      };
+
+      for (const [name, cand] of patterns(win, win4, label)) {
+        if (!free(name)) continue;
+        const r = simTrend(cand, future);
+        push(name, cand, { today: r.net }, r);
+      }
+
+      const cand = scoreFromData(sym, win, win4, { label }, { dynamicWeights: {}, signalStats: {}, disabledSignals: [] });
+      const group = cand && gate(cand, label);
+      if (!group || !free(group)) continue;
+      if (group === "mr") {
+        cand.mrRange = analyzeRange(win);
+        const old = simTrend(cand, future);
+        const market = simMr(cand, future, { limit: false });
+        const limit = simMr(cand, future, { limit: true });
+        push(group, cand, {
+          old: old.net, market: market?.net ?? null, limit: limit?.net ?? null,
+          ranging: checkCoinRange(cand.mrRange).ok,
+          shock: detectBtcShock(btc15.slice(Math.max(0, e15 - 60), e15)).shock
+        }, old);
+      } else {
+        const today = simTrend(cand, future);
+        push(group, cand, {
+          today: today.net,
+          be1: simTrend(cand, future, { beAt: "1atr" }).net,
+          beTp: simTrend(cand, future, { beAt: "tp1" }).net,
+          noTighten: simTrend(cand, future, { earlyTighten: false }).net,
+          room: simTrend(cand, future, { beAt: "tp1", earlyTighten: false }).net
+        }, today);
+      }
+    }
+    done++;
+    log(`Tested ${done}/${coins.size} coins (${sym}), ${events.length} trades so far`);
+  }
+  return events;
+}
+
+// ── Report ───────────────────────────────────────────────────────────────────
+const pick = (evs, key) => evs.filter(e => Number.isFinite(e[key])).map(e => ({ t: e.t, v: e[key] }));
+const usd = (pct) => `${pct < 0 ? "-" : "+"}$${Math.abs(pct * 10).toFixed(2)}`; // per $1,000 position
+
+function line(name, xs) {
+  if (!xs.length) return `  ${name.padEnd(46)} no trades`;
+  const v = xs.map(x => x.v);
+  const win = (100 * v.filter(x => x > 0).length / v.length).toFixed(0);
+  return `  ${name.padEnd(46)} trades ${String(v.length).padStart(5)}  won ${win.padStart(3)}%  average ${usd(mean(v))}`;
+}
+function versus(title, ideaName, idea, todayName, today) {
+  const r = verdict(idea, today);
+  return [
+    `\n${title}`, line(ideaName, idea), line(todayName, today),
+    `  → ${r.word}: ${usd(r.diff)} per trade (likely range ${usd(r.lo)} to ${usd(r.hi)}; first half ${usd(r.first)}, second half ${usd(r.second)})`
+  ];
+}
+
+export function report(events, labels, btc1h, info) {
+  const L = [
+    "=== STRATEGY RESEARCH ===",
+    `${info.coins} coins, ${new Date(info.from).toISOString().slice(0, 10)} to ${new Date(info.to).toISOString().slice(0, 10)}`,
+    "Averages are per $1,000 of position, after fees and slippage.",
+    `BETTER/WORSE needs ${MIN_TRADES}+ trades per side, a 95% range clear of zero, and the same sign in both halves of the year.`,
+    "About 15 ideas are tested, so expect roughly one false alarm. Coins delisted during the year are missing."
+  ];
+
+  // 1. Regime fix
+  const idx = new Map(btc1h.map((c, i) => [c.time + HOUR, i]));
+  const fwd = (T) => { const i = idx.get(T); return btc1h[i + 24] ? (btc1h[i + 24].close / btc1h[i].close - 1) * 100 : NaN; };
+  const hours = [...labels.keys()].filter(T => idx.has(T));
+  L.push("\n1. MARKET LABEL: what BTC did in the next 24h");
+  for (const [v, name] of [["old", "before the fix"], ["fixed", "after the fix"]]) {
+    for (const lab of ["bull", "sideways", "bear"]) {
+      const hs = hours.filter(T => labels.get(T)[v] === lab);
+      const f = hs.map(fwd).filter(Number.isFinite);
+      L.push(`  ${name.padEnd(15)} ${lab.padEnd(9)} ${(100 * hs.length / hours.length).toFixed(0).padStart(3)}% of the time   BTC ${mean(f) >= 0 ? "+" : ""}${mean(f).toFixed(2)}%`);
+    }
+  }
+  const changed = hours.filter(T => labels.get(T).old !== labels.get(T).fixed);
+  L.push(`  Label differs ${(100 * changed.length / hours.length).toFixed(1)}% of the time`);
+
+  // 2. Trend
+  const tr = events.filter(e => e.group === "trend");
+  L.push("\n2. BULL AND BEAR TRADES (today's rules)");
+  for (const reg of ["bull", "bear"]) for (const s of ["long", "short"]) {
+    const x = tr.filter(e => e.regime === reg && e.signal === s);
+    if (x.length) L.push(line(`${reg} ${s}`, pick(x, "today")));
+  }
+  for (const s of new Set(tr.map(e => e.setup))) L.push(line(`setup: ${s}`, pick(tr.filter(e => e.setup === s), "today")));
+  L.push(line("momentum (switched off in the live bot)", pick(events.filter(e => e.group === "momentum-off"), "today")));
+
+  const base = pick(tr, "today");
+  L.push("\n3. GIVE TRADES MORE ROOM (same entries, different stop)");
+  L.push(...versus("Stop to breakeven only at +1 ATR", "idea", pick(tr, "be1"), "today (+0.5 ATR)", base));
+  L.push(...versus("Stop to breakeven only at first take-profit", "idea", pick(tr, "beTp"), "today", base));
+  L.push(...versus("Do not shrink the stop after 3h/6h", "idea", pick(tr, "noTighten"), "today", base));
+  L.push(...versus("Both: full room until first take-profit", "idea", pick(tr, "room"), "today", base));
+
+  L.push("\n4. ONLY TAKE SOME TRADES");
+  const has = tr.filter(e => e.rank !== null);
+  const split = (title, yes, f, no) => L.push(...versus(title, yes, pick(has.filter(f), "today"), no, pick(has.filter(e => !f(e)), "today")));
+  const strong = (e) => (e.signal === "long" ? e.rank >= 0.7 : e.rank <= 0.3);
+  const broad = (e) => (e.signal === "long" ? e.breadth >= 0.5 : e.breadth <= 0.5);
+  split("Strength: buy the strongest 30%, short the weakest 30%", "strong/weak coins", strong, "all other coins");
+  split("Breadth: most coins agree with the trade", "breadth agrees", broad, "breadth disagrees");
+  split("Leverage: do score 7+ trades (5x-6x) deserve more?", "score 7+", e => e.score >= 7, "score 5 to 7");
+  L.push("  By score:");
+  for (const [a, b] of [[5, 6], [6, 7], [7, 8], [8, 99]]) L.push(line(`score ${a}${b < 99 ? ` to ${b}` : "+"}`, pick(tr.filter(e => e.score >= a && e.score < b), "today")));
+
+  L.push("\n5. SIMPLE PATTERNS (not using the bot's scoring)");
+  const g = (n) => pick(events.filter(e => e.group === n), "today");
+  L.push(...versus("Bear: short the bounce instead of the breakdown", "bounce", g("bounce"), "breakdown", g("breakdown")));
+  L.push(...versus("Bull: buy the dip instead of the breakout", "dip", g("dip"), "breakout", g("breakout")));
+
+  const mr = events.filter(e => e.group === "mr");
+  L.push("\n6. SIDEWAYS CHANGES THAT WENT LIVE ON 22 DEC");
+  L.push("  (the live 15-minute confirmation is not simulated)");
+  const both = mr.filter(e => Number.isFinite(e.market));
+  L.push(...versus("New exits and single entry (market orders)", "new", pick(both, "market"), "old", pick(both, "old")));
+  const mrSplit = (title, yes, f, no) => L.push(...versus(title, yes, pick(mr.filter(f), "market"), no, pick(mr.filter(e => !f(e)), "market")));
+  mrSplit("Range check", "coins it allows", e => e.ranging, "coins it blocks");
+  mrSplit("BTC shock pause", "calm BTC", e => !e.shock, "during a shock");
+  L.push(...versus("Limit order at the range edge (filled ones only)", "limit", pick(mr, "limit"), "market", pick(mr, "market")));
+  L.push(`  Limit orders filled: ${(100 * pick(mr, "limit").length / Math.max(1, mr.length)).toFixed(0)}%`);
+  L.push("\n=== END OF RESEARCH ===");
+  return L.join("\n");
+}
+
+// ── Run ──────────────────────────────────────────────────────────────────────
+async function main() {
+  // Railway checks /health on every service built from this repo.
+  let status = "starting";
+  const server = http.createServer((_, res) => { res.setHeader("Content-Type", "text/plain; charset=utf-8"); res.end(status); });
+  server.listen(process.env.PORT || 8080);
+  const say = (m) => { status = m; console.log(m); };
+
+  const now = Math.floor(Date.now() / HOUR) * HOUR;
+  const from = now - MONTHS * 30 * 24 * HOUR;
+  const since = from - (WARMUP + 5) * HOUR;
+  const tickers = await getJson(`${API_BASE}/api/v5/market/tickers?instType=SWAP`);
+  const symbols = tickers
+    .filter(t => t.instId.endsWith("-USDT-SWAP"))
+    .map(t => [t.instId, Number(t.volCcy24h) * Number(t.last)])
+    .sort((a, b) => b[1] - a[1]).slice(0, COINS).map(x => x[0]);
+  say(`Research started: ${symbols.length} coins, ${MONTHS} months. Nothing here can trade.`);
+
+  const btc1d = await fetchHistory("BTC-USDT-SWAP", "1Dutc", 24 * HOUR, since - 520 * 24 * HOUR);
+  const btc15 = await fetchHistory("BTC-USDT-SWAP", "15m", BAR, since);
+  const btc1h = aggregate(btc15, 4, BAR);
+  if (btc1h.length < WARMUP * 2 || btc1d.length < 250) throw new Error("not enough BTC history");
+  const coins = new Map();
+  for (const [i, s] of symbols.entries()) {
+    try {
+      const c = s === "BTC-USDT-SWAP" ? btc15 : await fetchHistory(s, "15m", BAR, since);
+      if (c.length >= (WARMUP + 30 * 24) * 4) coins.set(s, c);
+      say(`Downloaded ${i + 1}/${symbols.length} ${s}: ${Math.round(c.length / 96)} days${coins.has(s) ? "" : " (too new, skipped)"}`);
+    } catch (err) { say(`Skipped ${s}: ${err.message}`); }
+  }
+  const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
+  say("Labelling the market hour by hour...");
+  const labels = labelHours(btc1h, btc1d, hours);
+  const events = collect(coins, labels, btc15, say);
+  const text = report(events, labels, btc1h, { coins: coins.size, from, to: now });
+  status = text;
+  for (const l of text.split("\n")) console.log(l);
+  server.close();
+  setTimeout(() => process.exit(0), 3000);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  main().catch(err => { console.error("RESEARCH FAILED:", err); process.exit(1); });
+}

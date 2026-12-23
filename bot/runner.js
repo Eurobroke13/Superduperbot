@@ -645,7 +645,7 @@ async function phaseRegimeAndExits(env, state, deps) {
   // ── Multi-TF regime consensus ────────────────────────────────────────────────
   // Daily HMM alone is noisy. Require ≥2 of 3 timeframes (daily, 4H, 1H) to
   // agree before committing to a directional label.  Bear also requires
-  // markovProb ≥ 0.55 to confirm.  Disagreement defaults to "sideways".
+  // a ≥55% chance of a down day (markovProb ≤ 0.45) to confirm.  Disagreement defaults to "sideways".
   try {
     const { ema } = await import("./indicators.js");
     const [btc4h, btc1h] = await Promise.all([

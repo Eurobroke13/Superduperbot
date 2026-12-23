@@ -394,6 +394,34 @@ dev sandbox. Judge on ~30+ live MR trades; prefer switching a feature off over t
 
 ---
 
+## Bull/Bear Review + Research Tool (Dec 2026)
+
+**Bear label fix (`bot/runner-utils.js` → `buildRegimeConsensus`).** `markovProb` is the chance that BTC's next
+day is **UP** (`regime.js`: `transitions[state][0]`, 0 = up day). A 2-of-3 bear vote required `>= 0.55`, i.e. a
+likely up day. Now `<= 0.45`. Unanimous 3/3 bear still needs no confirmation.
+
+**What the first 575 trades say (455 positions, net of estimated fees):** bull −$531 (n=47, 30% WR), bear −$20
+(n=37, 24% WR), unlabelled pre-late-May +$618 (n=285). The best 10 made +$6,170, the other 445 lost −$6,990: any
+idea that caps winners is suspect. Breakdown shorts were 0 for 8. Small samples — hypotheses, not findings.
+
+**`npm run research` (`research.js`)** tests ideas on ~12 months × 60 coins of OKX 15m candles. No trades, no
+database. Compares each idea with today's rules: BETTER/WORSE needs 60+ trades a side, a week-block bootstrap 95%
+range clear of zero, and the same sign in both halves. **That rule was fixed before any results existed; don't
+loosen it.** `RESEARCH_COINS` / `RESEARCH_MONTHS` shrink a run. It serves plain text on `$PORT`, so it passes the
+`/health` check from `railway.json`, and exits 0 when done.
+- Fairness check: on random walks at zero cost every exit rule averages ~0. Repeat this after touching the
+  simulator; the first version used hourly bars and showed a fake +$1/trade.
+- Not simulated: Claude approval, 15m confirmations, position caps, funding, DCA, open interest. Survivorship bias:
+  coins delisted during the year are missing.
+
+**`backtest.js` is not trustworthy:** it looks ahead (uses the 4H and daily candle that is still open at the signal
+hour) and fills scale-ins at the original entry price. Prefer `research.js`.
+
+**`checkBearShortExit` is dead code:** `_bearRegime` is never stored on the position, so it has never run live.
+Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after a tiny gain.
+
+---
+
 ## Known Issues & History
 
 ### Reverted (tried, validated as harmful, removed — do NOT rebuild)

@@ -29,13 +29,14 @@ test("buildRegimeConsensus - 3/3 agree bear + high markov → bear", () => {
   assert.equal(r.label, "bear");
 });
 
-test("buildRegimeConsensus - 2/3 bear + high markov → bear", () => {
-  const r = buildRegimeConsensus("bear", "bear", "sideways", 0.60);
+// markovProb is the chance of an UP day, so bear needs it LOW.
+test("buildRegimeConsensus - 2/3 bear + down day likely → bear", () => {
+  const r = buildRegimeConsensus("bear", "bear", "sideways", 0.40);
   assert.equal(r.label, "bear");
 });
 
-test("buildRegimeConsensus - 2/3 bear but low markov → sideways (not confirmed)", () => {
-  const r = buildRegimeConsensus("bear", "bear", "sideways", 0.45);
+test("buildRegimeConsensus - 2/3 bear but up day likely → sideways (not confirmed)", () => {
+  const r = buildRegimeConsensus("bear", "bear", "sideways", 0.60);
   assert.equal(r.label, "sideways");
 });
 
