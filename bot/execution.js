@@ -52,6 +52,47 @@ export function portfolioValue(state, livePrices = null) {
   return state.cash + reserved + unrealizedPnl;
 }
 
+/** The 15% drawdown halt: no new entries while the account is this far below its peak. */
+function checkDrawdownHalt(state, livePrices, env, sendTelegram) {
+  const currVal = portfolioValue(state, livePrices);
+  if (!state.peakValue || currVal > state.peakValue) state.peakValue = currVal;
+  const drawdown = (state.peakValue - currVal) / state.peakValue;
+  state.drawdown = drawdown;
+  if (drawdown >= DRAWDOWN_LIMIT) {
+    if (!state.circuitBreakerActive) {
+      state.circuitBreakerActive = true;
+      console.warn(`[CIRCUIT] DD ${(drawdown * 100).toFixed(1)}% — halting entries`);
+      sendTelegram(
+        `⚠️ CIRCUIT BREAKER ACTIVE\nDrawdown: ${(drawdown * 100).toFixed(1)}%\nNo new entries until portfolio recovers.`,
+        env
+      ).catch(() => {});
+    }
+    return { currVal, drawdown, refusal: {
+      opened: false,
+      reason: "circuit-breaker",
+      details: {
+        drawdown: roundValue(drawdown, 4),
+        portfolioValue: roundValue(currVal, 2)
+      }
+    } };
+  }
+  state.circuitBreakerActive = false;
+  return { refusal: null, currVal, drawdown };
+}
+
+/**
+ * Would openPositionGradual refuse this trade whatever Claude says? Asked BEFORE
+ * Claude, so no tokens are spent on it: on 1-2 Sept 48 of 63
+ * approval calls were made while the drawdown halt was on.
+ */
+export function certainRefusal(candidate, state, livePrices, env, sendTelegram = async () => {}) {
+  const { refusal } = checkDrawdownHalt(state, livePrices, env, sendTelegram);
+  if (refusal) return refusal.reason;
+  if (!getAdaptiveSetupDecision(state, candidate.setupType || "unknown").allow) return "setup-blocked";
+  if (!getSymbolRiskDecision(state, candidate.symbol).allow) return "symbol-blocked";
+  return null;
+}
+
 /**
  * @param {import("./types.js").ScoredCandidate} candidate
  */
@@ -72,29 +113,8 @@ export function openPositionGradual(candidate, state, livePrices = null, env = n
   } = candidate;
   const effectiveScore = candidate.adjustedScore ?? score;
 
-  const currVal = portfolioValue(state, livePrices);
-  if (!state.peakValue || currVal > state.peakValue) state.peakValue = currVal;
-  const drawdown = (state.peakValue - currVal) / state.peakValue;
-  state.drawdown = drawdown;
-  if (drawdown >= DRAWDOWN_LIMIT) {
-    if (!state.circuitBreakerActive) {
-      state.circuitBreakerActive = true;
-      console.warn(`[CIRCUIT] DD ${(drawdown * 100).toFixed(1)}% — halting entries`);
-      sendTelegram(
-        `⚠️ CIRCUIT BREAKER ACTIVE\nDrawdown: ${(drawdown * 100).toFixed(1)}%\nNo new entries until portfolio recovers.`,
-        env
-      ).catch(() => {});
-    }
-    return {
-      opened: false,
-      reason: "circuit-breaker",
-      details: {
-        drawdown: roundValue(drawdown, 4),
-        portfolioValue: roundValue(currVal, 2)
-      }
-    };
-  }
-  state.circuitBreakerActive = false;
+  const { refusal, currVal, drawdown } = checkDrawdownHalt(state, livePrices, env, sendTelegram);
+  if (refusal) return refusal;
 
   const leverage = effectiveScore >= 8 ? 6
     : effectiveScore >= 7 ? 5

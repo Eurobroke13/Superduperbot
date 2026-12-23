@@ -37,8 +37,6 @@ async function notifyTrade(action, details, state, env) {
     msg = `📈 TRANCHE ${details.tranche} ${dir} ${details.symbol}\n+$${(details.addedMargin || 0).toFixed(2)} @$${(details.price || 0).toFixed(4)} | Total:$${(details.totalMargin || 0).toFixed(2)}\nAvg:$${(details.avgEntryPrice || 0).toFixed(4)} SL→$${(details.sl || 0).toFixed(4)}`;
   } else if (action === "DCA") {
     msg = `📉 DCA ${(details.direction || "").toUpperCase()} ${details.symbol}\n+50% @$${(details.price || 0).toFixed(4)} | Avg:$${(details.entryPrice || 0).toFixed(4)}\nMargin:$${(details.notional || 0).toFixed(2)}`;
-  } else if (action === "WATCH") {
-    msg = `👀 POSITION CHECK ${(details.direction || "").toUpperCase()} ${details.symbol}\nThe indicators no longer support this trade (${details.watch.reason}).\nClosing now would give $${details.watch.ifClosed.toFixed(2)}. Watch-only: the trade stays open.`;
   } else {
     // Net PnL from the closed-trade record; the price-based figure is only a
     // fallback because it ignores fees.
@@ -47,10 +45,6 @@ async function notifyTrade(action, details, state, env) {
       : ((details.entryPrice || 0) - (details.exitPrice || 0)) * (details.size || 0);
     const emoji = pnl >= 0 ? "💰" : "💸";
     msg = `${emoji} CLOSE ${(details.direction || "").toUpperCase()} ${details.symbol}\nExit:$${(details.exitPrice || 0).toFixed(4)} | ${details.exitReason || details.reason}\nPnL:$${pnl.toFixed(2)}${feeNote(details)}`;
-    if (details.positionCheck) {
-      const c = details.positionCheck;
-      msg += `\n👀 Closing at the position check would have given $${c.ifClosed.toFixed(2)} instead of $${c.actual.toFixed(2)}`;
-    }
   }
   await sendTelegram(msg, env);
 }

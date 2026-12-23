@@ -414,3 +414,48 @@ test("runBot: BTC shock or a regime change pulls waiting orders", async () => {
   await b.run();
   assert.equal(Object.keys(b.state.positions).length + Object.keys(b.state.pendingLimits).length, 0);
 });
+
+test("runBot: a trade whose range has broken is really closed, once, with the normal message", async () => {
+  const w = world({ scored: false, price: 99.5 });
+  w.state.positions[SYM] = {
+    symbol: SYM, direction: "long", setupType: "mean-reversion", entryPrice: 100, size: 10, notional: 200, leverage: 5, sl: 90, tp: 110,
+    atrVal: 5, singleEntry: true, entryFees: 0.5, maxFavorable: 100, openedAt: new Date(Date.now() - 2 * HOUR).toISOString(),
+    mrPlan: { meanTarget: 110, meanPct: 1, farTarget: null, meanHit: false }
+  };
+  const q = HOUR / 4, open = Math.floor(Date.now() / q) * q;
+  const candles = w.deps._fetchCandles;
+  w.deps._fetchCandles = async (s, tf, n) => (s === SYM && n === 300
+    ? Array.from({ length: 300 }, (_, i) => { const c = i >= 297 ? 99.5 : 101 + Math.sin(i); return bar(c, c + 0.2, c - 0.2, c, open - (299 - i) * q); })
+    : candles(s, tf, n));
+  await w.run();
+  assert.equal(Object.keys(w.state.positions).length, 0);
+  assert.equal(w.state.trades.at(-1).reason, "range-broken");
+  assert.deepEqual(w.messages.map(m => m[0]), ["CLOSE"]);
+  assert.ok(w.state.cooldowns[SYM]);
+});
+
+test("runBot: Claude is not asked when the trade could not open, nor twice for the same refused setup", async () => {
+  let asked = 0;
+  const count = (w, approved) => { w.deps.claudeBatchAnalysis = async ({ candidatesToValidate: cs }) => {
+    asked++;
+    return { journals: {}, validations: Object.fromEntries(cs.map(c => [c.symbol, { approved, reason: "x" }])) };
+  }; return w; };
+
+  const halted = count(world(), true);
+  halted.state.peakValue = 12000; // 16.7% below the peak
+  const alerts = [];
+  halted.deps.sendTelegram = async (m) => { alerts.push(m); };
+  await halted.run(); await halted.run();
+  assert.equal(asked, 0);
+  assert.equal(lastReason(halted), "pre-claude:circuit-breaker");
+  assert.equal(alerts.length, 1, "the halt is still announced, once");
+
+  const refused = count(world(), false);
+  await refused.run();
+  assert.equal(asked, 1);
+  const first = refused.state.claudeValidations[SYM];
+  first.ts -= 40 * 60000; await refused.run();
+  assert.equal(asked, 1, "same setup within the hour: remembered by both services");
+  first.ts -= 25 * 60000; await refused.run();
+  assert.equal(asked, 2);
+});

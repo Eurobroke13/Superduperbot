@@ -31,7 +31,7 @@ two services: same code, same account, same rules.
 - Never add a "runner only" / "main only" rule. A fast mode without Claude existed until Dec 2026 but was never
   active (its flag was set after `runner.js` had read it); it was removed. Making it real would have dropped Claude
   from ~75% of scans.
-- Anything done "once per hour/candle" must remember it in the shared state (see `pos.watch.bar`), or both do it.
+- Anything done "once per hour/candle" must remember it in the shared state (see `pos.checkedBar`), or both do it.
 - `bot/service-sync.js` compares the Railway variables of the two services and sends one Telegram if they differ for
   30 min. Add new rule switches to its `RULES` list.
 - To judge live behaviour read BOTH services' logs; `=== BOT RUN === … (main|runner)` says which is which.
@@ -434,12 +434,16 @@ Leave it that way: it would trail the stop 0.1 of a *15m* ATR behind price after
 
 ## Position Check, News Guard, Combined Replay (Dec 2026)
 
-- **Position check (`bot/position-check.js`) — WATCH-ONLY.** Once per closed hour per position, whichever service gets
-  there first. Flags after two hours in a row against the trade: trend = MACD and 24h VWAP (the test `checkDCA` already
-  used); sideways = closes beyond the prior 3-day range. It never closes or moves a stop. It records what closing would
-  have given; the final trade carries `positionCheck` in `raw`, totals are in `state.positionCheck`, `/pnl` and
-  Telegram. Off: `POSITION_CHECK=off`. Do not let it close trades before BOTH the research report and ~30 live cases
-  support it: a few big winners carry all the profit.
+- **Position check (`bot/position-check.js`) — LIVE, by the user's decision (23 Dec): it closes trades and sends only the
+  normal CLOSE message. No "would have" messages.** Once per closed 15m candle per position, whichever service gets there
+  first. Two candles in a row against the trade: trend = 15m MACD and 24h VWAP → `indicators-against`; sideways = closes
+  beyond the prior 3-day range → `range-broken`. Only before the first take-profit, so it cannot cut long winners. The
+  coin then rests 4h+. NOT proven on real prices: read "Position check" in the research report; if WORSE, switch it off.
+  Off: `POSITION_CHECK=false` on both services.
+- **Claude tokens:** `certainRefusal` (`bot/execution.js`) runs before Claude: drawdown halt, blocked setup, blocked coin →
+  no call. In the 1-2 Sept logs 48 of 63 approval calls (78% of their cost) were made during the drawdown halt, when nothing could open. A Claude
+  "no" now stands 60 min for the same setup (was 20), a "yes" 20 min; the verdict cache is shared by both services.
+  Runner-without-Claude was considered: it would delay entries up to 15 min and save little once this waste is gone.
 - **News guard (`bot/news.js`).** Replaces CryptoPanic (free API withdrawn 2026, failing silently). OKX delisting notices
   + four RSS feeds. Bad news blocks NEW trades in that coin for 24h (delisting 7 days) and cancels waiting orders. No
   score boost, no Claude calls, majors never blocked. Every source is logged (`[NEWS] CoinDesk: 25 ok | …`); Telegram

@@ -1,4 +1,3 @@
-import { settleWatch } from "./position-check.js";
 import { ATR_SL_MULT } from "./config.js";
 import { registerExit, registerOverboughtExit } from "./cooldown.js";
 import { FRICTION_CONFIG, tradingFee } from "./friction.js";
@@ -314,7 +313,6 @@ export function executePartialClose(symbol, price, pct, reason, pos, state, deps
   state.trades[state.trades.length - 1].regime = state.lastRegime?.label || "unknown";
 
   const tradeRecord = state.trades[state.trades.length - 1];
-  settleWatch(pos, tradeRecord, state, false);
   bufferTrade(state, tradeRecord);
   updateCoinHistory(state, symbol, tradeRecord);
   updateRegimeStats(state, tradeRecord);
@@ -435,7 +433,6 @@ export function closePosition(symbol, price, reason, pos, state, journal, deps =
   state.trades[state.trades.length - 1].regime = state.lastRegime?.label || "unknown";
 
   const tradeRecord = state.trades[state.trades.length - 1];
-  settleWatch(pos, tradeRecord, state, true);
   bufferTrade(state, tradeRecord);
   updateCoinHistory(state, symbol, tradeRecord);
   updateRegimeStats(state, tradeRecord);

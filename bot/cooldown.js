@@ -28,6 +28,10 @@ const FULL_TP_REASONS = [
   "mr-far-target",
 ];
 
+// Closed because the indicators turned (position-check.js): same rest, or the
+// 1h score could reopen the trade that the 15m check has just closed.
+const CHECK_REASONS = ["indicators-against", "range-broken"];
+
 const OVERBOUGHT_SIGNALS = [
   "trend-vs-overbought",
   "trend-vs-oversold",
@@ -44,7 +48,7 @@ function next4hBoundary(timestampMs) {
 }
 
 /**
- * Register a trade exit. Applies cooldown only on full take-profits.
+ * Register a trade exit. Applies cooldown on full take-profits and position-check exits.
  * Call immediately after closing any position.
  *
  * @param {object} cooldowns - state.cooldowns (mutated in place)
@@ -54,8 +58,7 @@ function next4hBoundary(timestampMs) {
 export function registerExit(cooldowns, closedTrade) {
   const { symbol, reason, closedAt } = closedTrade;
 
-  // Only trigger on full take-profits
-  if (!FULL_TP_REASONS.includes(reason)) {
+  if (!FULL_TP_REASONS.includes(reason) && !CHECK_REASONS.includes(reason)) {
     return { applied: false, symbol, expiresAt: null, reason: null };
   }
 
@@ -73,7 +76,7 @@ export function registerExit(cooldowns, closedTrade) {
     applied: true,
     symbol,
     expiresAt,
-    reason: `post-TP cooldown → expires ${expiresAt}`
+    reason: `cooldown after ${reason} → expires ${expiresAt}`
   };
 }
 

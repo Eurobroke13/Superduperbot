@@ -30,7 +30,7 @@ import {
 import { atr } from "./indicators.js";
 import { refreshNews } from "./news.js";
 import { compareServices } from "./service-sync.js";
-import { watchPosition } from "./position-check.js";
+import { checkPosition } from "./position-check.js";
 import { detectRegime } from "./regime.js";
 import {
   analyzeRange,
@@ -48,6 +48,7 @@ import {
 import { loadTodayTrades } from "../trade-store.js";
 import { insertDecisionLog } from "../state-store.js";
 import {
+  certainRefusal,
   checkDCA,
   checkTranches,
   openPositionGradual
@@ -141,8 +142,10 @@ const REGIME_MIN_DWELL_MS = Number(process.env.REGIME_MIN_DWELL_MINUTES || 240) 
 // vote to call a direction at all. 0.0015 = 0.15%.
 const REGIME_H1_SEPARATION_PCT = Number(process.env.REGIME_H1_SEPARATION_PCT || 0.0015);
 
-const CLAUDE_SETUP_COOLDOWN_MS = 20 * 60 * 1000;
-const CLAUDE_SETUP_MAX_AGE_MS = 45 * 60 * 1000;
+// How long a verdict stands for the SAME setup, for both services. Scores come from
+// closed 1h candles, so a "no" would only be repeated until the next one.
+const CLAUDE_APPROVAL_VALID_MS = 20 * 60 * 1000;
+const CLAUDE_REJECTION_VALID_MS = 60 * 60 * 1000;
 const CLAUDE_CACHE_RETENTION_MS = 24 * 60 * 60 * 1000;
 const CONTEXT_ONLY_SIGNALS = new Set([
   "TK-bull",
@@ -227,9 +230,7 @@ function shouldSkipClaude(candidate, state) {
   const age = Date.now() - cache.ts;
   const sameSetup = cache.fingerprint === getSetupFingerprint(candidate);
 
-  if (age > CLAUDE_SETUP_MAX_AGE_MS) return false;
-  if (sameSetup && age < CLAUDE_SETUP_COOLDOWN_MS) return true;
-  return false;
+  return sameSetup && age < (cache.approved ? CLAUDE_APPROVAL_VALID_MS : CLAUDE_REJECTION_VALID_MS);
 }
 
 function pruneClaudeValidationCache(state) {
@@ -540,10 +541,10 @@ async function checkAllExits(env, state, deps) {
         }
       }
 
-      // Watch-only: never closes anything (see position-check.js).
+      // Stops and targets come first; then: do the indicators still agree?
       if (!positionsToClose.some(p => p.symbol === symbol)) {
-        const flagged = await watchPosition(pos, price, { _fetchCandles });
-        if (flagged) await notifyTrade("WATCH", { ...pos, exitPrice: price }, state, env);
+        const exitReason = await checkPosition(pos, { _fetchCandles });
+        if (exitReason) positionsToClose.push({ ...pos, exitPrice: price, exitReason });
       }
     } catch (err) {
       console.error(`[EXIT ${symbol}]`, err.message);
@@ -587,7 +588,7 @@ async function checkAllExits(env, state, deps) {
           updateRegimeStats,
           liquidity: p.exitLiquidity
         });
-        await notifyTrade("CLOSE", { ...p, pnl: record.pnl, fees: record.fees, positionCheck: record.positionCheck }, state, env);
+        await notifyTrade("CLOSE", { ...p, pnl: record.pnl, fees: record.fees }, state, env);
       }
     }
   } catch (err) {
@@ -1375,6 +1376,12 @@ async function phaseScan(env, state, startFrac, endFrac, deps) {
   // Pre-filter claudeList through structural gates before spending Claude budget
   const preFiltered = [];
   for (const c of claudeList) {
+    const refusal = certainRefusal(c, state, livePrices, env, sendTelegram);
+    if (refusal) {
+      console.log(`[${c.symbol}] Not asking Claude, the trade could not open anyway: ${refusal}`);
+      finalizeDecision(c, "rejected", `pre-claude:${refusal}`);
+      continue;
+    }
     const check = applyEntryFilters(c);
     if (check.action === "block") {
       console.log(`[${c.symbol}] Pre-filtered before Claude: ${check.reason}`);

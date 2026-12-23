@@ -26,7 +26,7 @@ import { checkMinRR } from "./bot/risk-gates.js";
 import { checkGraduatedExit } from "./bot/exits.js";
 import { checkEarlyReversalTighten, checkMeanReversionExit } from "./bot/entry-improvements.js";
 import { FRICTION_CONFIG } from "./bot/friction.js";
-import { assessPosition, CHECK_BARS } from "./bot/position-check.js";
+import { assessPosition, CHECK_BARS, firstTargetHit } from "./bot/position-check.js";
 import {
   analyzeRange, buildMrPlan, checkCoinRange, checkMrPlanExit, detectBtcShock, mrLimitPrice
 } from "./bot/mean-reversion.js";
@@ -64,16 +64,16 @@ function ledger(dir) {
   };
 }
 
-const checkSaysExit = (check, bar, hours) =>
-  !!check && hours >= 2 && (bar.time + BAR) % HOUR === 0 && check(bar.time + BAR);
+const checkSaysExit = (check, pos, bar, hours) =>
+  !!check && !firstTargetHit(pos) && hours >= 0.5 && check(bar.time);
 
 /**
  * Non-MR exits, using the live functions.
  *   beAt        "t2"  = today: stop jumps to entry when the +0.5 ATR add fills
  *               "1atr" = only once the trade is 1 ATR in profit
  *               "tp1" = not before the first take-profit
- *   check(T)      true when the live position check, run on the hour that closed at
- *                 T, says to get out; needs two closed hours inside the trade
+ *   check(T)      true when the live position check, run on the 15m candle that
+ *                 opened at T, says to get out; needs two candles inside the trade
  *   earlyTighten  today's rule that shrinks the stop after 3h / 6h of no progress
  */
 export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null } = {}) {
@@ -137,7 +137,7 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
       return { net: book.net(), hours, reason: r.reason };
     }
     // 4. End-of-bar rules.
-    if (checkSaysExit(check, bar, hours)) {
+    if (checkSaysExit(check, pos, bar, hours)) {
       book.close(1, bar.close * (1 - dir * SLIP), TAKER);
       return { net: book.net(), hours, reason: "position-check" };
     }
@@ -194,7 +194,7 @@ export function simMr(c, bars, { limit = true, check = null } = {}) {
       book.close(1, maker ? fill : fill * (1 - dir * SLIP), maker ? MAKER : TAKER);
       return { net: book.net(), hours, wait: from / 4, reason: r.reason };
     }
-    if (checkSaysExit(check, bar, hours)) {
+    if (checkSaysExit(check, pos, bar, hours)) {
       book.close(1, bar.close * (1 - dir * SLIP), TAKER);
       return { net: book.net(), hours, reason: "position-check" };
     }
@@ -447,13 +447,13 @@ export async function collect(packed, labels, btc15, log = () => {}) {
     const endFine = cursor(fine, BAR);
     const end15 = cursor(btc15, BAR);
     const busy = {};
-    const at = new Map(c.map((x, k) => [x.time + HOUR, k]));
+    const at = new Map(fine.map((x, k) => [x.time, k]));
     const memo = new Map();
     const checker = (dir, setup) => (T) => {
       const key = `${dir}|${setup === "mean-reversion"}|${T}`;
       if (!memo.has(key)) {
         const k = at.get(T);
-        memo.set(key, k !== undefined && assessPosition(dir, setup, c.slice(Math.max(0, k + 1 - CHECK_BARS), k + 1)).invalid);
+        memo.set(key, k !== undefined && assessPosition(dir, setup, fine.slice(Math.max(0, k + 1 - CHECK_BARS), k + 1)).invalid);
       }
       return memo.get(key);
     };
@@ -605,7 +605,7 @@ export function report(events, labels, btc1h, info) {
   L.push(...versus("Do not shrink the stop after 3h/6h", "idea", pick(tr, "noTighten"), "today", base));
   L.push(...versus("Both: full room until first take-profit", "idea", pick(tr, "room"), "today", base));
 
-  L.push(...versus("Position check: close when the indicators turn against the trade", "with the check", pick(tr, "checked"), "today", base));
+  L.push(...versus("Position check: close when the indicators turn against the trade", "with the check (live now)", pick(tr, "checked"), "without", base));
 
   L.push("\n4. ONLY TAKE SOME TRADES");
   const has = tr.filter(e => e.rank !== null);
@@ -628,7 +628,7 @@ export function report(events, labels, btc1h, info) {
   L.push("  (the live 15-minute confirmation is not simulated)");
   const both = mr.filter(e => Number.isFinite(e.market));
   L.push(...versus("New exits and single entry (market orders)", "new", pick(both, "market"), "old", pick(both, "old")));
-  L.push(...versus("Position check: close when the range breaks", "with the check", pick(both, "checked"), "without", pick(both, "market")));
+  L.push(...versus("Position check: close when the range breaks", "with the check (live now)", pick(both, "checked"), "without", pick(both, "market")));
   const mrSplit = (title, yes, f, no) => L.push(...versus(title, yes, pick(mr.filter(f), "market"), no, pick(mr.filter(e => !f(e)), "market")));
   mrSplit("Range check", "coins it allows", e => e.ranging, "coins it blocks");
   mrSplit("BTC shock pause", "calm BTC", e => !e.shock, "during a shock");
