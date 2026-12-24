@@ -110,7 +110,7 @@ function fit(past, names) {
   const seen = past.map(p => score(p.x)).sort((a, b) => a - b);
   return { w, score, bar: seen[Math.floor(seen.length * 2 / 3)] };
 }
-function withLimits(list) {
+export function withLimits(list) {
   let open = [];
   return list.filter(e => {
     open = open.filter(o => o.until > e.t);

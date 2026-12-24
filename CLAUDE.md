@@ -552,6 +552,13 @@ ratios is free at data.binance.vision.
 - **`REMOVED_SIGNALS` (live):** the scoring never read `SIGNAL_WEIGHTS`, so the June "kill list" (weight 0.0) removed nothing for
   six months. This list does. It also drops `ribbon-h4-align-*` (counted the same fact twice, the user's idea against inflated
   scores of 7+) and `4h-obv-div-bull` (bad in June, 2025 and 2026). Any older note saying "zeroed" was not true in practice.
+- **Result of the last test (24 Dec, 00:04 UTC): STOP.** Limit orders +$0.09 a trade (2025 +$0.51, 2026 -$0.19; about +$370 in
+  total with $1,000 a trade), 15m entries -$0.82 (about -$1,970). Proven losses: bear trades, RSI divergence alone on 1h and on
+  15m, scores of 7+ with 15m entries. Limit orders and the monthly removal leaned better, not proven.
+- **After that the user asked for one more version (`simple-research.js`, `npm run research`; the last test is `npm run research:last`):**
+  limit orders only, no RSI divergence, no scores of 7+, the depth of the order learned monthly from closed trades. It was chosen
+  AFTER seeing 2025 and 2026, so even PASSED is weak evidence. Nothing goes live from it without a pass. Note that the live bots
+  do not have the learning model; without it the same limit orders earned +$0.13 bull, -$1.23 bear, +$0.04 sideways.
 - 5m entries are not tested: no 5m history is stored. Only worth downloading if the 15m entry shows something.
 
 ---
