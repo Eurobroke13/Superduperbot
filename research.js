@@ -21,7 +21,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { API_BASE, ATR_SL_MULT, MAX_POSITIONS, MR_PRIMARY_THRESHOLD } from "./bot/config.js";
-import { atr, ema, findSupportResistance, findSupportResistanceH4, macd, rsiSeries, sma } from "./bot/indicators.js";
+import { atr, ema, findSupportResistance, findSupportResistanceH4, macd, rsiSeries, sma, vwap } from "./bot/indicators.js";
 import { detectRegime } from "./bot/regime.js";
 import { applyRegimeHysteresis, applySyncFilters, buildRegimeConsensus, compute4hBias } from "./bot/runner-utils.js";
 import { checkCorrelationExposure, scoreFromData } from "./bot/scoring.js";
@@ -96,7 +96,23 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *                 then pay the maker fee. null = never filled, so no trade.
  */
 const LIMIT_ATR = 0.25, LIMIT_BARS = 16;
-export const DEPTHS = [0.25, 0.5, 1]; // how much better (in ATR) the limit price is
+// Where a limit order can wait: a fixed discount in ATR, or a real level on the chart.
+export const ORDERS = [
+  { name: "small discount, 0.25 ATR", depth: 0.25 }, { name: "medium discount, 0.5 ATR", depth: 0.5 },
+  { name: "large discount, 1 ATR", depth: 1 }, { name: "at support / resistance" }, { name: "at the 24h VWAP" }
+];
+/**
+ * How far (in ATR) each order waits from `open`, the price when it is placed. A level
+ * must lie 0.1 to 2 ATR on the better side; the order goes 0.05 ATR in front of it.
+ * null = no such level, so no order. Longs wait above support, shorts below resistance.
+ */
+export function orderDepths(c, win, win4, open) {
+  const dir = sideOf(c), depth = (p) => (open - p) * dir / c.atrVal - 0.05;
+  const a = findSupportResistance(win.map(x => x.high), win.map(x => x.low), 80), b = findSupportResistanceH4(win4, 60);
+  const near = [...a.supports, ...a.resistances, ...[...b.supports, ...b.resistances].map(x => x.price)].map(depth).filter(d => d >= 0.1 && d <= 2);
+  const v = depth(vwap(win.map(x => x.high), win.map(x => x.low), win.map(x => x.close), win.map(x => x.volume), 24));
+  return [...ORDERS.slice(0, 3).map(o => o.depth), near.length ? Math.min(...near) : null, v >= 0.1 && v <= 2 ? v : null];
+}
 /** A resting target order fills only when price goes a little beyond it. */
 const through = (b) => ({ ...b, high: Math.max(b.close, b.high * 0.9998), low: Math.min(b.close, b.low * 1.0002) });
 
@@ -598,7 +614,7 @@ export function unpack(a) {
 const breathe = () => new Promise(r => setImmediate(r));
 
 /** packed: symbol → pack(15m candles). Only one coin is unpacked at a time. */
-export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false, divergences = false, depths = null } = {}) {
+export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false, divergences = false, depths = false } = {}) {
   const coins = new Map();
   for (const [k, v] of packed) { coins.set(k, aggregate(unpack(v), 4, BAR)); await breathe(); }
   // Cross-coin context first: each coin's 7-day return rank, and breadth.
@@ -682,7 +698,8 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         const fib = fibRetrace(cand.signal, win);
         const left = start + Math.round(now.hours * 4);
         const waiting = divergences && simTrend(cand, future, { check, limit: true, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
-        const deeper = depths && depths.map(d => {
+        const deeper = depths && orderDepths(cand, win, win4, future[0].open).map(d => {
+          if (d === null) return null;
           const r = simTrend(cand, future, { check, limit: d, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
           return r && { net: r.net, held: r.wait + r.hours };
         });
@@ -1230,7 +1247,7 @@ async function main() {
   const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
-  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY, divergences: LAST, depths: SIMPLE ? DEPTHS : null });
+  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY, divergences: LAST, depths: SIMPLE });
   const text = SIMPLE ? await simpleTest(events, { store, say }) : LAST ? await lastTest(events, { store, say }) : TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
     weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),

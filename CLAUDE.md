@@ -556,7 +556,8 @@ ratios is free at data.binance.vision.
   total with $1,000 a trade), 15m entries -$0.82 (about -$1,970). Proven losses: bear trades, RSI divergence alone on 1h and on
   15m, scores of 7+ with 15m entries. Limit orders and the monthly removal leaned better, not proven.
 - **After that the user asked for one more version (`simple-research.js`, `npm run research`; the last test is `npm run research:last`):**
-  limit orders only, no RSI divergence, no scores of 7+, the depth of the order learned monthly from closed trades. It was chosen
+  limit orders only, no RSI divergence, no scores of 7+, where the order waits learned monthly from closed
+  trades (0.25 / 0.5 / 1 ATR, nearest support or resistance, 24h VWAP; the last two added after PR 86 was merged). It was chosen
   AFTER seeing 2025 and 2026, so even PASSED is weak evidence. Nothing goes live from it without a pass. Note that the live bots
   do not have the learning model; without it the same limit orders earned +$0.13 bull, -$1.23 bear, +$0.04 sideways.
 - 5m entries are not tested: no 5m history is stored. Only worth downloading if the 15m entry shows something.
