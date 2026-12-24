@@ -41,7 +41,8 @@ import {
 export const HOUR = 3600000;
 const COINS = Number(process.env.RESEARCH_COINS || 60);
 const LAST = process.argv.includes("--last");   // the last test, see last-research.js
-const TRADES_ONLY = LAST || process.argv.includes("--trades");
+const SIMPLE = process.argv.includes("--simple"); // limit orders only, see simple-research.js
+const TRADES_ONLY = LAST || SIMPLE || process.argv.includes("--trades");
 // The combined model needs trades from 2024 to learn from before it is judged on 2025.
 const MONTHS = Number(process.env.RESEARCH_MONTHS || (TRADES_ONLY ? 30 : 24));
 const WARMUP = 500;                 // CANDLE_LIMIT: what the live scorer sees
@@ -90,11 +91,12 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *                 nothing added on the way up, the last third once if price has
  *                 fallen into the zone and this says yes. The stop stays put.
  *                 `() => false` = one entry and nothing else.
- *   limit         wait up to 4 hours for a price 0.25 ATR better instead of paying the
+ *   limit         (true or a number of ATR) wait up to 4 hours for a price 0.25 ATR better instead of paying the
  *                 market price; price must trade THROUGH the order. Entry and targets
  *                 then pay the maker fee. null = never filled, so no trade.
  */
 const LIMIT_ATR = 0.25, LIMIT_BARS = 16;
+export const DEPTHS = [0.25, 0.5, 1]; // how much better (in ATR) the limit price is
 /** A resting target order fills only when price goes a little beyond it. */
 const through = (b) => ({ ...b, high: Math.max(b.close, b.high * 0.9998), low: Math.min(b.close, b.low * 1.0002) });
 
@@ -105,7 +107,7 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
   const A = c.atrVal;
   let entry = bars[0].open * (1 + dir * slip), start = 0;
   if (limit) {
-    entry = bars[0].open - dir * LIMIT_ATR * A;
+    entry = bars[0].open - dir * (limit === true ? LIMIT_ATR : limit) * A;
     start = bars.slice(0, LIMIT_BARS).findIndex(x => (long ? x.low < entry : x.high > entry));
     if (start < 0) return null;
   }
@@ -596,7 +598,7 @@ export function unpack(a) {
 const breathe = () => new Promise(r => setImmediate(r));
 
 /** packed: symbol → pack(15m candles). Only one coin is unpacked at a time. */
-export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false, divergences = false } = {}) {
+export async function collect(packed, labels, btc15, log = () => {}, { tradesOnly = false, divergences = false, depths = null } = {}) {
   const coins = new Map();
   for (const [k, v] of packed) { coins.set(k, aggregate(unpack(v), 4, BAR)); await breathe(); }
   // Cross-coin context first: each coin's 7-day return rank, and breadth.
@@ -680,7 +682,12 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         const fib = fibRetrace(cand.signal, win);
         const left = start + Math.round(now.hours * 4);
         const waiting = divergences && simTrend(cand, future, { check, limit: true, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
+        const deeper = depths && depths.map(d => {
+          const r = simTrend(cand, future, { check, limit: d, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
+          return r && { net: r.net, held: r.wait + r.hours };
+        });
         push(group, cand, {
+          ...(depths ? { deeper } : {}),
           ...(divergences ? { limit: waiting && { net: waiting.net, held: waiting.wait + waiting.hours }, div1h: !!rsiDivergence(cand.signal, win.slice(-120)), div15: !!rsiDivergence(cand.signal, near15, { side: 3, fresh: 8 }) } : {}),
           ...(divergences ? { timed: timedTrade(cand, near15, future, check) } : {}),
           ...levelsNear(cand, win, win4), reason: now.reason, held: now.hours,
@@ -1172,6 +1179,11 @@ async function finalTests(events, { coins, to, store, say }) {
   return `${three.text}\n${decision(readTest1(), two.passed, three.passed)}\n=== END OF RESEARCH ===`;
 }
 
+async function simpleTest(events, { store, say }) {
+  const { addNewData } = await import("./combined-research.js"), { simpleReport } = await import("./simple-research.js");
+  await addNewData(events, { store, say });
+  return `${await simpleReport(events)}\n=== END OF RESEARCH ===`;
+}
 async function lastTest(events, { store, say }) {
   const { addNewData } = await import("./combined-research.js"), { lastReport } = await import("./last-research.js");
   return `${await lastReport(events, await addNewData(events, { store, say }))}\n=== END OF RESEARCH ===`;
@@ -1218,8 +1230,8 @@ async function main() {
   const hours = btc1h.map(c => c.time + HOUR).filter(T => T >= from);
   say("Labelling the market hour by hour...");
   const labels = labelHours(btc1h, btc1d, hours);
-  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY, divergences: LAST });
-  const text = LAST ? await lastTest(events, { store, say }) : TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
+  const events = await collect(coins, labels, btc15, say, { tradesOnly: TRADES_ONLY, divergences: LAST, depths: SIMPLE ? DEPTHS : null });
+  const text = SIMPLE ? await simpleTest(events, { store, say }) : LAST ? await lastTest(events, { store, say }) : TRADES_ONLY ? await finalTests(events, { coins: coins.size, to: now, store, say }) : report(events, labels, btc1h, {
     coins: coins.size, from, to: now,
     weekly: Object.fromEntries([7, 28].map(d => [d, weeklyStrength(coins, from, now, d)])),
     baskets: Object.fromEntries([
