@@ -1,15 +1,16 @@
 // =============================================================================
 // LIMIT ORDERS ONLY (the user's version, 24 Dec 2026): the learning bot without RSI
 // divergence trades and without scores of 7+, every entry a waiting limit order.
-// How deep the order waits is learned: each month the bot uses the depth that earned
-// most per proposal on trades already closed. An order that never fills earns 0.
+// Where the order waits is learned: three fixed discounts, the nearest support (or
+// resistance for shorts), or the 24h VWAP. Each month the bot uses the one that earned
+// most per proposal on trades already closed. No fill, or no such level, earns 0.
 //
 // This version was chosen AFTER seeing the last test on the same two years, so a
 // good result here is weaker evidence than the numbers suggest.
 // =============================================================================
 import { CHART, JUDGE_FROM, NEW_DATA, choose, judgeTrades, lines, withLimits } from "./combined-research.js";
 import { monthOf } from "./flow-research.js";
-import { DEPTHS, HOUR } from "./research.js";
+import { ORDERS, HOUR } from "./research.js";
 import { findDamage } from "./last-research.js";
 
 export const MAX_SCORE = 7;
@@ -21,7 +22,7 @@ export const atDepth = (events, k) => events.filter(e => e.deeper?.[k]).map(e =>
 
 /** The depth that earned most per proposal, looking only at what had closed before `start`. */
 export function bestDepth(events, start) {
-  const value = DEPTHS.map((_, k) => {
+  const value = ORDERS.map((_, k) => {
     let total = 0, n = 0;
     for (const e of events) {
       const d = e.deeper?.[k];
@@ -52,7 +53,7 @@ export async function simpleReport(events, judgeFrom = JUDGE_FROM) {
   const names = [...new Set([...CHART, ...NEW_DATA])];
   const all = events.filter(e => e.known && e.deeper), mine = all.filter(e => e.score < MAX_SCORE);
   const byDepth = [];
-  for (let k = 0; k < DEPTHS.length; k++) { byDepth.push(choose(atDepth(mine, k), names, judgeFrom, findDamage)); await breathe(); }
+  for (let k = 0; k < ORDERS.length; k++) { byDepth.push(choose(atDepth(mine, k), names, judgeFrom, findDamage)); await breathe(); }
   const used = new Map();
   for (const m of new Set(mine.filter(e => e.t >= judgeFrom).map(e => monthOf(e.t)))) used.set(m, bestDepth(mine, Date.parse(`${m}-01T00:00:00Z`)));
   const bot = withLimits(byDepth.flatMap((r, k) => r.taken.filter(e => used.get(monthOf(e.t)) === k)).sort((a, b) => a.t - b.t));
@@ -63,14 +64,14 @@ export async function simpleReport(events, judgeFrom = JUDGE_FROM) {
     "", "THE ONE THAT DECIDES", ...show("the bot", bot),
     "", "TO UNDERSTAND IT (these do not decide)"];
   for (const r of ["bull", "bear", "sideways"]) L.push(...show(`the bot, ${r}`, bot.filter(e => e.regime === r)));
-  L.push("", "How deep should the order wait?");
-  DEPTHS.forEach((d, k) => {
+  L.push("", "Where should the order wait?");
+  ORDERS.forEach((d, k) => {
     const later = mine.filter(e => e.t >= judgeFrom);
-    L.push(`  ${d} ATR better: filled ${(100 * later.filter(e => e.deeper[k]).length / Math.max(1, later.length)).toFixed(0)}%, the bot used it in ${[...used.values()].filter(x => x === k).length} of ${used.size} months`,
-      ...show(`always ${d} ATR`, byDepth[k].taken));
+    L.push(`  ${d.name.toUpperCase()}: filled ${(100 * later.filter(e => e.deeper[k]).length / Math.max(1, later.length)).toFixed(0)}%, the bot used it in ${[...used.values()].filter(x => x === k).length} of ${used.size} months`,
+      ...show(`always ${d.name}`, byDepth[k].taken));
   });
   await breathe();
-  L.push("", "What did removing high scores do?", ...show("with scores of 7+, 0.25 ATR", choose(atDepth(all, 0), names, judgeFrom, findDamage).taken));
+  L.push("", "What did removing high scores do?", ...show("with scores of 7+, small discount", choose(atDepth(all, 0), names, judgeFrom, findDamage).taken));
   const passed = judgeTrades(bot).passed;
   L.push("", "=== THE DECISION ===", passed
     ? "PASSED: a proven profit after costs, in 2025 and in 2026. Chosen after seeing these years, so paper money first."
