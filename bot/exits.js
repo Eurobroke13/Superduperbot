@@ -95,6 +95,7 @@ export function barExtremesSinceEntry(pos, bar, price) {
   return { high: bar.high, low: bar.low };
 }
 
+export const RUNNER_TRAIL_ATR = 2;
 export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   const { direction, entryPrice } = pos;
   if (!pos.maxFavorable) pos.maxFavorable = entryPrice;
@@ -140,6 +141,11 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
   }
 
   const partialCloses = [];
+  // `pos.runner`: no final target. After TP2 the rest follows the best price at
+  // RUNNER_TRAIL_ATR entry ATRs, never below TP1. Only the research sets it so far.
+  const runnerStop = (dir) => (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit
+    ? dir * Math.max(dir * (pos.maxFavorable - dir * RUNNER_TRAIL_ATR * entryAtr), dir * pos.tpLevels.tp1.price)
+    : pos.sl);
 
   if (direction === "long") {
     pos.maxFavorable = Math.max(pos.maxFavorable, price);
@@ -163,7 +169,8 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
 
     const profitATRs = currentAtr > 0 ? (price - entryPrice) / currentAtr : 0;
 
-    if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit) {
+    if (pos.runner) pos.sl = Math.max(pos.sl, runnerStop(1));
+    else if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit) {
       const trailDistance = currentAtr * Math.max(0.6, 1.2 - (profitATRs - 3.5) * 0.15);
       pos.sl = Math.max(pos.sl, pos.maxFavorable - trailDistance);
 
@@ -185,14 +192,14 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
       return { exit: true, reason: "mr-time-expired", partial: false };
     }
 
-    if (pos.tp && high >= pos.tp) {
+    if (!pos.runner && pos.tp && high >= pos.tp) {
       return { exit: true, reason: "take-profit-full", partial: false };
     }
 
     // Runner's fallback target: once TP1+TP2 are booked, take the final 40% at
     // an explicit ATR target rather than letting it rot until the trail clips it.
     // Structured pos.tp above takes precedence when it's the nearer target.
-    if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit &&
+    if (!pos.runner && pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit &&
         pos.tpLevels.tp3.price && high >= pos.tpLevels.tp3.price) {
       pos.tpLevels.tp3.hit = true;
       return { exit: true, reason: "tp3-target", partial: false };
@@ -219,7 +226,8 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
 
     const profitATRs = currentAtr > 0 ? (entryPrice - price) / currentAtr : 0;
 
-    if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit) {
+    if (pos.runner) pos.sl = Math.min(pos.sl, runnerStop(-1));
+    else if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit) {
       const trailDistance = currentAtr * Math.max(0.6, 1.2 - (profitATRs - 3.5) * 0.15);
       pos.sl = Math.min(pos.sl, pos.maxFavorable + trailDistance);
 
@@ -241,14 +249,14 @@ export function checkGraduatedExit(pos, price, high, low, currentAtr) {
       return { exit: true, reason: "mr-time-expired", partial: false };
     }
 
-    if (pos.tp && low <= pos.tp) {
+    if (!pos.runner && pos.tp && low <= pos.tp) {
       return { exit: true, reason: "take-profit-full", partial: false };
     }
 
     // Runner's fallback target: once TP1+TP2 are booked, take the final 40% at
     // an explicit ATR target rather than letting it rot until the trail clips it.
     // Structured pos.tp above takes precedence when it's the nearer target.
-    if (pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit &&
+    if (!pos.runner && pos.tpLevels.tp1.hit && pos.tpLevels.tp2.hit && !pos.tpLevels.tp3.hit &&
         pos.tpLevels.tp3.price && low <= pos.tpLevels.tp3.price) {
       pos.tpLevels.tp3.hit = true;
       return { exit: true, reason: "tp3-target", partial: false };

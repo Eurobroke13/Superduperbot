@@ -91,6 +91,7 @@ const checkSaysExit = (check, pos, bar, hours) =>
  *                 nothing added on the way up, the last third once if price has
  *                 fallen into the zone and this says yes. The stop stays put.
  *                 `() => false` = one entry and nothing else.
+ *   runner        no final target: after TP2 the rest follows the price (bot/exits.js)
  *   limit         (true or a number of ATR) wait up to 4 hours for a price 0.25 ATR better instead of paying the
  *                 market price; price must trade THROUGH the order. Entry and targets
  *                 then pay the maker fee. null = never filled, so no trade.
@@ -116,7 +117,7 @@ export function orderDepths(c, win, win4, open) {
 /** A resting target order fills only when price goes a little beyond it. */
 const through = (b) => ({ ...b, high: Math.max(b.close, b.high * 0.9998), low: Math.min(b.close, b.low * 1.0002) });
 
-export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false, avgDown = null, limit = false } = {}) {
+export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = null, free = false, avgDown = null, limit = false, runner = false } = {}) {
   const [slip, taker, maker_] = free ? [0, 0, 0] : [SLIP, TAKER, MAKER];
   const dir = sideOf(c);
   const long = dir === 1;
@@ -135,7 +136,7 @@ export function simTrend(c, bars, { beAt = "t2", earlyTighten = true, check = nu
   const plan = { tranche2: { filled: false } };
   const pos = {
     direction: c.signal, setupType: c.setupType, entryPrice: entry, atrVal: A,
-    sl: entry - dir * slDist, tp: c.tp, maxFavorable: entry, tranches: { plan }
+    sl: entry - dir * slDist, tp: c.tp, maxFavorable: entry, runner, tranches: { plan }
   };
   const tighten = (level) => { pos.sl = long ? Math.max(pos.sl, level) : Math.min(pos.sl, level); };
   const reached = (bar, level) => (long ? bar.high >= level : bar.low <= level);
@@ -698,13 +699,14 @@ export async function collect(packed, labels, btc15, log = () => {}, { tradesOnl
         const fib = fibRetrace(cand.signal, win);
         const left = start + Math.round(now.hours * 4);
         const waiting = divergences && simTrend(cand, future, { check, limit: true, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
-        const deeper = depths && orderDepths(cand, win, win4, future[0].open).map(d => {
+        const waits = depths && orderDepths(cand, win, win4, future[0].open);
+        const [deeper, runners] = [false, true].map(runner => depths && waits.map(d => {
           if (d === null) return null;
-          const r = simTrend(cand, future, { check, limit: d, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
+          const r = simTrend(cand, future, { check, runner, limit: d, avgDown: (t, price) => averageDownCheck(cand.signal, c.slice(Math.max(0, end1(t) - 100), end1(t)), price).ok });
           return r && { net: r.net, held: r.wait + r.hours };
-        });
+        }));
         push(group, cand, {
-          ...(depths ? { deeper } : {}),
+          ...(depths ? { deeper, runners } : {}),
           ...(divergences ? { limit: waiting && { net: waiting.net, held: waiting.wait + waiting.hours }, div1h: !!rsiDivergence(cand.signal, win.slice(-120)), div15: !!rsiDivergence(cand.signal, near15, { side: 3, fresh: 8 }) } : {}),
           ...(divergences ? { timed: timedTrade(cand, near15, future, check) } : {}),
           ...levelsNear(cand, win, win4), reason: now.reason, held: now.hours,
