@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkGraduatedExit } from "../bot/exits.js";
 import { bestDepth, money, simpleReport } from "../simple-research.js";
 import { orderDepths, simTrend } from "../research.js";
 const HOUR = 3600000, T0 = Date.parse("2024-07-05T00:00:00Z");
@@ -21,7 +22,7 @@ test("depth is learned only from trades that had already closed; unfilled counts
 });
 test("totals, worst drop and months", () => {
   const e = (day, now) => ({ t: Date.parse(day), held: 1, now });
-  const [a, b] = money("x", [e("2025-01-05", 2), e("2025-02-05", -3), e("2026-02-05", 1.5)]);
+  const [a, , b] = money("x", [e("2025-01-05", 2), e("2025-02-05", -3), e("2026-02-05", 1.5)]);
   assert.match(a, /TOTAL \+\$5 from 3 trades \(2025: -\$10, 2026: \+\$15\)/);
   assert.match(b, /worst drop -\$30, 2 of 3 months/);
 });
@@ -33,7 +34,7 @@ function proposals(seed, edge) {
     const now = (r() - 0.5) * 4 - 0.1 + edge * (signal === "long" ? 1 : -1) * flow * 2;
     return { t: T0 + i * 3.4 * HOUR, sym: `C${i % 40}`, signal, regime: ["bull", "bear", "sideways"][i % 3], group: "trend", setup: "trend", tags: ["ema"], score, rank: r(), breadth: r(), held: 5, now,
       deeper: [0.8, 0.6, 0.3, 0.4, 0.4].map(p => r() < p ? { net: now, held: 6 } : null), known: { flow24h: flow } };
-  });
+  }).map(e => ({ ...e, runners: e.deeper }));
 }
 test("report: passes with a real edge, not on random trades", async () => {
   assert.match(await simpleReport(proposals(4, 1.5)), /\nPASSED/);
@@ -55,4 +56,19 @@ test("orders wait just in front of the nearest support and VWAP, mirrored for sh
   near(s[3], d[3]); near(s[4], d[4]);
   // The price is already below both: nothing better to wait for.
   assert.deepEqual(orderDepths({ ...long, price: 96 }, win, [], 96).slice(3), [null, null]);
+});
+
+test("runner: no final target, stop 2 ATR behind the best price, never below TP1, mirrored", () => {
+  for (const d of [1, -1]) {
+    const pos = (runner) => ({ direction: d === 1 ? "long" : "short", entryPrice: 100, atrVal: 1, sl: 100 - d * 2, tp: 100 + d * 4, runner, openedAt: new Date().toISOString() });
+    const step = (p, price) => checkGraduatedExit(p, price, price, price, 0.5);
+    const p = pos(true);
+    assert.equal(step(p, 100 + d * 3.6).partialCloses.length, 2);
+    assert.ok(Math.abs(p.sl - (100 + d * 2)) < 1e-9, "TP1 is the floor");
+    assert.equal(step(p, 100 + d * 9).exit, false);
+    assert.ok(Math.abs(p.sl - (100 + d * 7)) < 1e-9);
+    assert.equal(step(p, 100 + d * 8).exit, false);
+    assert.equal(step(p, 100 + d * 6.9).reason, "stop-loss");
+    assert.equal(step(pos(false), 100 + d * 4.1).reason, "take-profit-full", "the live bot is unchanged");
+  }
 });
